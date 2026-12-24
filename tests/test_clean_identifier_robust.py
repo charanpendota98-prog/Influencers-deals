@@ -1,4 +1,3 @@
-import pytest
 from dashboard.app import clean_identifier
 
 def test_clean_identifier_preserves_invite_links_and_jids():

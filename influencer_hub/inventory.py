@@ -22,6 +22,7 @@ from __future__ import annotations
 import csv
 import io
 from datetime import datetime, timezone
+from pathlib import Path
 
 from . import age, config, db, pipeline, readiness
 
@@ -435,7 +436,7 @@ def plan_import(text: str, *, create: bool = False, known: dict[int, dict] | Non
         changes: dict[str, object] = {}
         before: dict[str, str] = {}
 
-        def _set(field: str, wanted, previous) -> None:
+        def _set(field: str, wanted, previous, changes=changes, before=before) -> None:
             """Remember the wanted value and what the cell says today."""
             changes[field] = wanted
             before[field] = _text(previous)

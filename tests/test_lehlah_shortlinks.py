@@ -68,7 +68,7 @@ def test_first_party_shortening_preserves_full_lehlah_url_and_redirects(monkeypa
     assert all(url.startswith("https://go.example.test/l/") for url in short_urls)
 
     code_targets = {}
-    for original, short_url in zip(LEHLAH_MEESHO_LINKS, short_urls):
+    for original, short_url in zip(LEHLAH_MEESHO_LINKS, short_urls, strict=False):
         code = short_url.rsplit("/", 1)[-1]
         assert re.fullmatch(r"[A-Za-z0-9_-]{8}", code)
         assert db.get_or_create_lehlah_short_link(original) == code

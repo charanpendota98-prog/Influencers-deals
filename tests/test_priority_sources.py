@@ -1,4 +1,3 @@
-import pytest
 from influencer_hub import db
 from influencer_hub.puller import _source_list, PRIORITY_SOURCE_SPECS
 

@@ -16,7 +16,7 @@ import time
 
 import pytest
 
-from influencer_hub import config, db, inventory, security
+from influencer_hub import config, db, inventory
 
 ADMIN_PASSWORD = "owner-password-16chars"
 TEAM_PASSWORD = "team-password-16chars"
@@ -241,8 +241,8 @@ def test_an_unknown_name_is_not_created_unless_asked(hub):
     _creator()
     rows = inventory.csv_text().strip().splitlines()
     header = rows[0]
-    extra = ["", ""] * len(inventory.COLUMNS)
-    cells = dict(zip(inventory.COLUMNS, [""] * len(inventory.COLUMNS)))
+    ["", ""] * len(inventory.COLUMNS)
+    cells = dict(zip(inventory.COLUMNS, [""] * len(inventory.COLUMNS), strict=False))
     cells.update({"name": "Brand New", "amazon_tag": "new-21", "main_channel": "@brand_new"})
     text = header + "\n" + "\n".join(rows[1:]) + "\n" + ",".join(cells[c] for c in inventory.COLUMNS)
 

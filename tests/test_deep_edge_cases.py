@@ -1,6 +1,5 @@
-import pytest
 from unittest.mock import patch, AsyncMock
-from influencer_hub import db, link_router, pipeline, bitly_client
+from influencer_hub import db, link_router, pipeline
 
 def test_indian_timing_edge_cases():
     # 1. 24/7 or empty or all

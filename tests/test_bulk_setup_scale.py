@@ -20,7 +20,6 @@ import time
 
 import pytest
 
-import dashboard.app as dashboard_module
 from dashboard.app import app
 from influencer_hub import config, db, readiness
 

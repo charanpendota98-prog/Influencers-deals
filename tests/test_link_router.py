@@ -1,4 +1,3 @@
-import pytest
 
 from influencer_hub import db, link_router as lr
 

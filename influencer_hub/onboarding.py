@@ -94,7 +94,6 @@ def checkpoint(profile: dict | None, channels: list[dict] | None = None,
     channels = list(channels or [])
     roles = {str(channel.get("role") or "broadcast"): channel for channel in channels}
     main = roles.get("broadcast")
-    approval = roles.get("approval")
     whatsapp = next((channel for channel in channels
                      if str(channel.get("platform") or "").startswith("whatsapp")), None)
     tag = str(profile.get("amazon_tag") or "").strip()
@@ -144,7 +143,7 @@ def review_lines(profile: dict, channels: list[dict] | None = None, *,
          "ok": bool(approval)},
         {"label": "Main channel",
          "value": (str((main or {}).get("identifier") or "not linked yet")
-                   + (f" · mirrors to WhatsApp" if str((main or {}).get('mirror_whatsapp') or '')
+                   + (" · mirrors to WhatsApp" if str((main or {}).get('mirror_whatsapp') or '')
                       not in {"", "0"} else "")),
          "ok": bool(main)},
         {"label": "WhatsApp destination",

@@ -142,7 +142,7 @@ def _cache_set(key: str, value: str, now: float | None = None) -> None:
     if key not in CACHE and len(CACHE) >= MAX_CACHE_ENTRIES:
         # Opportunistically sweep expired items, then evict the oldest entries
         # if a high-volume worker still reaches the hard cache bound.
-        for cached_key, (created_at, cached_value) in list(CACHE.items()):
+        for cached_key, (created_at, _cached_value) in list(CACHE.items()):
             ttl = CACHE_TTL
             if timestamp - created_at >= ttl:
                 CACHE.pop(cached_key, None)
@@ -357,7 +357,7 @@ async def convert_links(urls: set[str], include_meesho: bool = False) -> dict[st
         results = await asyncio.gather(
             *(convert_one(session, u, include_meesho=include_meesho) for u in urls)
         )
-    return dict(zip(urls, results))
+    return dict(zip(urls, results, strict=True))
 
 
 def convert_links_sync(urls: set[str], include_meesho: bool = False) -> dict[str, str]:

@@ -1,6 +1,5 @@
 import asyncio
 from unittest.mock import patch
-import pytest
 
 from influencer_hub import db, pipeline, config
 

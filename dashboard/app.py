@@ -18,6 +18,7 @@ import csv
 import hmac
 import io
 import json
+import logging
 import os
 import re
 import secrets
@@ -34,6 +35,7 @@ from flask import (
     Flask, Response, abort, flash, jsonify, redirect, render_template, request,
     url_for, session,
 )
+from flask.sessions import SecureCookieSessionInterface
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -42,8 +44,10 @@ from influencer_hub import (
     age, amazon_shortlinks, amazon_watch, config, creators, db, guard, hypd_shortlinks,
     inventory, lehlah_shortlinks, link_router, onboarding, ops, presets, security,
     polls, pipeline, puller, readiness, selfcheck, sources, tag_proof,
-    telegram_ops, whatsapp_client, channel_navigation,
+    telegram_ops, whatsapp_client, channel_navigation, secret_key,
 )  # noqa: E402
+
+log = logging.getLogger(__name__)
 
 def _running_under_pytest() -> bool:
     """True inside a pytest run, where no key file should ever be written."""
@@ -51,42 +55,55 @@ def _running_under_pytest() -> bool:
 
 
 def _resolve_dashboard_secret_key() -> str:
-    """Return one stable session-signing key shared by every Gunicorn worker.
+    """Return the one session-signing key every Gunicorn worker must share.
 
-    Without a shared key, worker A signs a session that worker B rejects, so a
-    login page rendered by A always fails its CSRF check on B (HTTP 400) and
-    the operator is bounced back to /login forever. The key is taken from
-    DASHBOARD_SECRET_KEY when set; otherwise a generated key is persisted in a
-    private 0600 file that all workers on this host read.
+    DASHBOARD_SECRET_KEY wins when set. Otherwise the key lives in a private
+    0600 file that `cli init` creates before the workers start, and that
+    ``secret_key.ensure_key_file`` creates race-free if it is still missing.
+
+    If the file cannot be persisted, production fails closed: a random key per
+    worker would reproduce the sign-in loop this module exists to prevent.
+    Development keeps running with a loud warning.
     """
     if config.DASHBOARD_SECRET_KEY:
         return config.DASHBOARD_SECRET_KEY
     if _running_under_pytest():
         return secrets.token_hex(32)
-    path = Path(config.DASHBOARD_SECRET_KEY_FILE)
     try:
-        if path.exists():
-            existing = path.read_text(encoding="utf-8").strip()
-            if existing:
-                return existing
-        # No key yet: create one so every worker (and every restart) agrees.
-        path.parent.mkdir(parents=True, exist_ok=True)
-        generated = secrets.token_hex(32)
-        descriptor = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write(generated)
-        return generated
-    except OSError:
+        return secret_key.ensure_key_file(Path(config.DASHBOARD_SECRET_KEY_FILE))
+    except OSError as exc:
+        if config.HUB_ENV == "production":
+            raise RuntimeError(
+                "DASHBOARD_SECRET_KEY is unset and DASHBOARD_SECRET_KEY_FILE "
+                f"({config.DASHBOARD_SECRET_KEY_FILE}) cannot be written; set "
+                "DASHBOARD_SECRET_KEY to a 32+ character random value"
+            ) from exc
+        log.warning(
+            "DASHBOARD_SECRET_KEY_FILE is not writable (%s); using a per-process key. "
+            "Sessions will not survive worker restarts.", exc.strerror or exc,
+        )
         return secrets.token_hex(32)
+
+
+class _ProductionCookieInterface(SecureCookieSessionInterface):
+    """Decide the Secure flag per request instead of mutating app.config.
+
+    The Secure flag is applied only when the request really arrived over HTTPS,
+    because a browser silently drops a Secure cookie on plain HTTP and that would
+    lock the operator out.
+    """
+
+    def get_cookie_secure(self, app):  # noqa: ARG002 - Flask hook signature
+        return bool(config.DASHBOARD_COOKIE_SECURE) and request.is_secure
 
 
 app = Flask(__name__)
 app.secret_key = _resolve_dashboard_secret_key()
+app.session_interface = _ProductionCookieInterface()
 app.config.update(
     SESSION_COOKIE_NAME="influencer_hub_session",
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=config.DASHBOARD_COOKIE_SECURE,
     PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
     MAX_CONTENT_LENGTH=10 * 1024 * 1024,
 )
@@ -716,7 +733,6 @@ def protect_dashboard_routes():
     # Only protect the session cookie when the browser can actually use it:
     # a Secure cookie over plain HTTP is silently dropped, which locks the
     # operator out of the dashboard entirely.
-    app.config["SESSION_COOKIE_SECURE"] = bool(config.DASHBOARD_COOKIE_SECURE) and request.is_secure
     if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
         expected = str(session.get("_csrf_token") or "")
         supplied = str(
@@ -6297,9 +6313,9 @@ def create_tg(inf_id):
     about = request.form.get("about", "")
     role = request.form.get("role", "broadcast")
     try:
-        out = _run(telegram_ops_create(inf_id, title, about, role=role))
-    except Exception as e:  # pragma: no cover
-        out = {"error": str(e)}
+        _run(telegram_ops_create(inf_id, title, about, role=role))
+    except Exception:  # pragma: no cover
+        log.exception("Telegram channel creation failed for influencer %s", inf_id)
     return redirect(url_for("influencer_detail", inf_id=inf_id))
 
 
@@ -6713,8 +6729,23 @@ def create_newsletter(inf_id):
     )
 
 
+WA_KEY_MAX_LENGTH = 128
+
+
+def _valid_wa_key(key: str) -> bool:
+    """Same rule as the WhatsApp Hub: 1-128 characters, no control characters."""
+    text = str(key or "")
+    return 0 < len(text) <= WA_KEY_MAX_LENGTH and not any(
+        ord(ch) < 32 or ord(ch) == 127 for ch in text
+    )
+
+
 def _wa_hub_get(path: str) -> dict:
-    """Authenticated read-only proxy to the loopback WhatsApp hub."""
+    """Authenticated read-only proxy to the loopback WhatsApp hub.
+
+    Callers pass an already-quoted path segment; errors are logged in full here
+    and surface to the browser only as the generic message from `_wa_hub_error`.
+    """
     headers = {"Accept": "application/json"}
     if config.WA_HUB_TOKEN:
         headers["Authorization"] = f"Bearer {config.WA_HUB_TOKEN}"
@@ -6727,20 +6758,35 @@ def _wa_hub_get(path: str) -> dict:
         return json.loads(response.read())
 
 
+def _wa_hub_error(context: str, exc: Exception) -> str:
+    log.warning("WhatsApp hub %s failed: %s", context, exc.__class__.__name__)
+    return "WhatsApp hub is not reachable right now."
+
+
+def _wa_session_path(key: str, suffix: str = "") -> str:
+    from urllib.parse import quote
+
+    return f"/sessions/{quote(key, safe='')}{suffix}"
+
+
 @app.route("/api/wa/<key>/qr")
 def wa_qr(key):
+    if not _valid_wa_key(key):
+        return jsonify({"ok": False, "error": "invalid session key", "qr": None}), 400
     try:
-        return jsonify(_wa_hub_get(f"/sessions/{key}/qr"))
+        return jsonify(_wa_hub_get(_wa_session_path(key, "/qr")))
     except Exception as exc:
-        return jsonify({"ok": False, "error": str(exc), "qr": None})
+        return jsonify({"ok": False, "error": _wa_hub_error("qr", exc), "qr": None})
 
 
 @app.route("/api/wa/<key>/status")
 def wa_status(key):
+    if not _valid_wa_key(key):
+        return jsonify({"ok": False, "error": "invalid session key"}), 400
     try:
-        return jsonify(_wa_hub_get(f"/sessions/{key}"))
+        return jsonify(_wa_hub_get(_wa_session_path(key)))
     except Exception as exc:
-        return jsonify({"ok": False, "error": str(exc)})
+        return jsonify({"ok": False, "error": _wa_hub_error("status", exc)})
 
 
 @app.route("/api/wa/<key>/pairing")
@@ -6750,10 +6796,12 @@ def wa_pairing_status(key):
     The payload contains a one-time login code, so it stays behind the
     dashboard's own authentication — exactly like the QR frame beside it.
     """
+    if not _valid_wa_key(key):
+        return jsonify({"ok": False, "error": "invalid session key", "code": "", "hasCode": False}), 400
     try:
-        return jsonify(_wa_hub_get(f"/sessions/{key}/pairing"))
+        return jsonify(_wa_hub_get(_wa_session_path(key, "/pairing")))
     except Exception as exc:
-        return jsonify({"ok": False, "error": str(exc), "code": "", "hasCode": False})
+        return jsonify({"ok": False, "error": _wa_hub_error("pairing", exc), "code": "", "hasCode": False})
 
 
 @app.route("/vm")
@@ -6769,4 +6817,8 @@ def api_vm():
 
 if __name__ == "__main__":
     db.init()
-    app.run(host="0.0.0.0", port=5000, debug=False)
+    # Development server only. Loopback by default; set HUB_DASHBOARD_BIND to expose it
+    # (the sandbox preview does). Production runs Gunicorn via deploy/gunicorn.conf.py.
+    _dev_bind = os.getenv("HUB_DASHBOARD_BIND", "127.0.0.1:5000").strip() or "127.0.0.1:5000"
+    _dev_host, _, _dev_port = _dev_bind.rpartition(":")
+    app.run(host=_dev_host.strip("[]") or "127.0.0.1", port=int(_dev_port or 5000), debug=False)

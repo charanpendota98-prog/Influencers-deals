@@ -1,4 +1,3 @@
-import pytest
 from influencer_hub.earnkaro import clean_merchant_url_for_api
 
 def test_flipkart_pid_variant_is_preserved_while_stripping_affid():

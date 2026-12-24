@@ -384,6 +384,11 @@ named private invites.
 
 ## 5. Replayable work and safety
 
+> **Note (current branch):** the `patches/` replay bundle, its appliers and
+> `tests/test_patch_bundle.py` were removed. The bullets below describe the
+> historical state at commit `c6fa901`; recover the files with
+> `git show <commit>:patches/<file>` if you need them.
+
 - `patches/private-source-fallback.patch` contains the source-visibility patch for
   the merged `c6fa901` release; `patches/link-conversion-fixes.patch` (diffed
   against that state) contains the conversion fixes, retry queue and docs.

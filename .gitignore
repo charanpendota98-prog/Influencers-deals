@@ -23,6 +23,9 @@ wa_hub/media/
 bestgaa-fresh*
 influencer_hub/bestgaa_fresh*
 
+# Archives: source snapshots and downloads never belong in the repository
+*.zip
+
 # Runtime artifacts
 logs/
 *.pid

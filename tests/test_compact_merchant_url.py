@@ -1,4 +1,3 @@
-import pytest
 from influencer_hub.link_router import compact_merchant_url
 
 def test_compact_merchant_url_shortens_clumsy_flipkart_link():

@@ -102,7 +102,7 @@ def test_a_deal_reaches_the_channel_that_was_saved_from_the_picker(hub, monkeypa
     db.init()
     inf_id = db.add_influencer("Rehearsal Ravi", "rehearsal-21")
     jid, name = "120363002222222222@newsletter", "Loot Zone Premium"
-    channel_id = db.add_channel(inf_id, "whatsapp", jid, role="whatsapp",
+    db.add_channel(inf_id, "whatsapp", jid, role="whatsapp",
                                 status="ready", title=name, mirror_whatsapp="1")
     channel = db.get_channel(inf_id, "whatsapp")
     assert (channel["identifier"], channel["title"], channel["mirror_whatsapp"]) == (

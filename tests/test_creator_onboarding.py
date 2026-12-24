@@ -218,7 +218,6 @@ def _run(coro):
 
 
 def _done(value):
-    import asyncio
 
     async def _inner(*_args, **_kwargs):
         return value

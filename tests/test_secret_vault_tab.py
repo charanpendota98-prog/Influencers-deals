@@ -1,4 +1,3 @@
-import pytest
 from dashboard.app import app
 from influencer_hub import db, config
 

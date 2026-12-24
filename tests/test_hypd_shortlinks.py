@@ -32,7 +32,7 @@ def test_supplied_hypd_links_are_stable_and_redirect_without_losing_attribution(
     assert all(url.startswith("https://meesho.go.example.test/m/") for url in short_urls)
 
     code_by_target = {}
-    for original, short_url in zip(HYPD_AFFILIATE_LINKS, short_urls):
+    for original, short_url in zip(HYPD_AFFILIATE_LINKS, short_urls, strict=False):
         code = short_url.rsplit("/", 1)[-1]
         assert re.fullmatch(r"[A-Za-z0-9_-]{8}", code)
         assert db.get_or_create_hypd_short_link(original) == code

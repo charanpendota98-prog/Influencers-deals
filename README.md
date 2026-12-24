@@ -1018,7 +1018,7 @@ python -c 'import secrets; print(secrets.token_urlsafe(48))'  # Flask session si
 python -c 'import secrets; print(secrets.token_urlsafe(48))'  # WA_HUB_TOKEN; keep it private
 ```
 
-Set `DASHBOARD_ADMIN_PASSWORD` to the first value, `DASHBOARD_SECRET_KEY` to the second, `WA_HUB_TOKEN` to the third, plus `HUB_ENV=production`. The admin password must be at least 16 characters; the signing key must remain stable across restarts and workers. Leave `ADMIN_DELETE_PASSWORD` unset to reuse the dashboard password for destructive confirmations. Production mode enables Secure cookies on HTTPS requests (over plain HTTP the flag is dropped so sign-in still works), and the dashboard listens on `0.0.0.0:5000` so it is reachable on the VM IP — keep that port firewalled or fronted by HTTPS. The WhatsApp hub binds to loopback by default, refuses non-loopback production binding, and requires a strong private token for any non-loopback bind in every environment. `/healthz` is the sole unauthenticated health endpoint besides validated first-party affiliate redirects. Do not deploy publicly with missing/weak dashboard credentials.
+Set `DASHBOARD_ADMIN_PASSWORD` to the first value, `DASHBOARD_SECRET_KEY` to the second, `WA_HUB_TOKEN` to the third, plus `HUB_ENV=production`. The admin password must be at least 16 characters; the signing key must remain stable across restarts and workers. Leave `ADMIN_DELETE_PASSWORD` unset to reuse the dashboard password for destructive confirmations. Production mode enables Secure cookies on HTTPS requests (over plain HTTP the flag is dropped so sign-in still works), and the dashboard listens on `0.0.0.0:5000` so it is reachable on the VM IP — keep that port firewalled or fronted by HTTPS. The WhatsApp hub binds to loopback by default, refuses non-loopback production binding, and requires a strong private token for any non-loopback bind in every environment. When `WA_HUB_TOKEN` is empty and the hub is on loopback, its routes are unauthenticated: any local user or process can read the QR code and send messages from the paired phones. Set a token on a shared machine. `/healthz` is the sole unauthenticated health endpoint besides validated first-party affiliate redirects. Do not deploy publicly with missing/weak dashboard credentials.
 
 ### 🚀 Deploying and updating in one command (`deploy/deploy.sh`)
 
@@ -1397,24 +1397,11 @@ Amazon sponsored `/sspa/click?url=...` links re-sign the **inner** Amazon
 URL with the creator's tag while preserving other inner and outer query
 parameters. Ordinary product canonicalization remains unchanged.
 
-For an older checkout at this release's base, copy both
-`patches/apply-delivery-safety.py` and `patches/delivery-safety.patch` together:
-
-```bash
-python patches/apply-delivery-safety.py --check
-python patches/apply-delivery-safety.py --dry-run
-python patches/apply-delivery-safety.py
-PYTHONPATH=. python -m pytest -q tests
-```
-
-The installer checks the complete patch, uses atomic `git apply` (no partial
-rejects), syntax-checks and smoke-imports installed modules, and refuses a plain
-repeat apply (exit 1; `--check` / `--dry-run` return 0 when installed). Missing
-runtime dependencies permit syntax-only verification with an explicit warning;
-this is not a substitute for the full test suite. Mismatch exits 2 without
-applying. Tests and documentation are included in the bundle. Neither installer
-nor preview restarts services. Deployment executes a stable temporary script
-snapshot before fast-forwarding, avoiding mid-run shell input replacement.
+The replay bundle (`patches/`: standalone appliers, `.patch` files and a copy of the
+tests) was removed from the tree because the code it replays is already in the
+base release. Its history is in git (`git show ea6390d:patches/README.md`); no
+current procedure depends on it. Use `git log` and `git show` to inspect any
+historical change.
 
 ### Easier category setup and product checks
 

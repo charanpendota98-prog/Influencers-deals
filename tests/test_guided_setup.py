@@ -9,9 +9,7 @@ tells the truth about what is still missing.
 from __future__ import annotations
 
 import datetime
-import pathlib
 import re
-import tempfile
 
 import pytest
 
@@ -271,7 +269,7 @@ def test_go_live_turns_the_creator_on_and_points_at_the_first_post(client):
                            data={"_csrf_token": token(client, f"/guided?creator={inf_id}"),
                                  "creator": inf_id}, follow_redirects=True)
     assert "is live" in body(response)
-    assert db.get_influencer(inf_id)["active"] in {1, True}
+    assert db.get_influencer(inf_id)["active"] in {1}
     page = body(response)
     assert "Send a test deal now" in page
 
@@ -328,7 +326,7 @@ def test_setup_age_is_shown_where_the_admin_looks(client):
         page = body(client.get(path))
         assert "1 year" in page, path
     # "today" never gets an "ago" glued on
-    fresh = db.add_influencer("Fresh One", "fresh-21")
+    db.add_influencer("Fresh One", "fresh-21")
     recent = body(client.get("/"))
     assert "today ago" not in recent
     assert ">Fresh One</a> (today)" in recent
@@ -338,7 +336,7 @@ def test_setup_age_is_shown_where_the_admin_looks(client):
 
 def test_the_directory_can_be_sorted_and_filtered_by_setup_date(client):
     login(client)
-    new_id = db.add_influencer("New One", "new-21", added_by="Mohan")
+    db.add_influencer("New One", "new-21", added_by="Mohan")
     old_id = db.add_influencer("Old One", "old-21", added_by="Ramesh")
     when = (datetime.datetime.now() - datetime.timedelta(days=900)).strftime("%Y-%m-%d %H:%M:%S")
     with db._connect() as conn:

@@ -1,6 +1,5 @@
-import pytest
 from dashboard.app import app
-from influencer_hub import db, config, pipeline
+from influencer_hub import db, config
 
 
 def test_secret_affiliate_vault_password_protection(monkeypatch):

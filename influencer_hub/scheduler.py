@@ -10,11 +10,10 @@ Responsibilities:
 from __future__ import annotations
 
 import asyncio
-import time
 from datetime import datetime
 import zoneinfo
 
-from . import db, pipeline, config
+from . import db, pipeline
 
 IST = zoneinfo.ZoneInfo("Asia/Kolkata")
 _SCHEDULER_TASK: asyncio.Task | None = None

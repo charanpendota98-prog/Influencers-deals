@@ -560,8 +560,6 @@ MERCHANT_DOMAINS = {
     "hm.com",
     "zara.com",
     "uniqlo.com",
-    "nykaa.com",
-    "myntra.com",
 }
 
 # --- scheme-less links --------------------------------------------------------
@@ -1267,7 +1265,6 @@ def _approval_render(text: str, amazon_tag: str) -> str:
     """
     lines = text.splitlines()
     kept_lines: list[str] = []
-    has_amazon = False
 
     for line in lines:
         urls = find_urls(line)
@@ -1294,7 +1291,6 @@ def _approval_render(text: str, amazon_tag: str) -> str:
             # label of a link this channel does not post — not copy.
             if out_line.strip() and not _only_labels_and_punctuation(out_line):
                 kept_lines.append(out_line)
-                has_amazon = True
         elif line_has_non_amazon:
             # Non-amazon merchant link line — drop it completely for approval channel
             continue

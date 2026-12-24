@@ -6,7 +6,6 @@ import asyncio
 import pytest
 from unittest.mock import AsyncMock
 
-import dashboard.app as dashboard_module
 from dashboard.app import app
 from influencer_hub import config, db, earnkaro, link_router, money_radar, pipeline
 

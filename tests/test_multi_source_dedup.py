@@ -1,5 +1,4 @@
-import pytest
-from influencer_hub import link_router, db, pipeline
+from influencer_hub import link_router
 
 def test_identical_product_across_different_sources_dedup():
     """Verify that when 2 different telegram channels post the same product

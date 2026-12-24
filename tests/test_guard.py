@@ -13,7 +13,7 @@ import json
 import pytest
 
 import dashboard.app as dashboard_module
-from influencer_hub import config, db, guard, security
+from influencer_hub import config, db, guard
 
 ADMIN_PASSWORD = "owner-password-16chars"
 TEAM_PASSWORD = "team-password-16chars"

@@ -42,6 +42,17 @@ from . import config
 def _cmd_init(args):  # pragma: no cover - side effect
     db.init()
     print("DB initialised at", config.DB_PATH)
+    # Create the shared dashboard session key now, before Gunicorn forks its
+    # workers, so they only read it. A production hub with neither the env key
+    # nor a writable key file cannot sign sessions, so say so here.
+    if not config.DASHBOARD_SECRET_KEY:
+        from . import secret_key
+        try:
+            secret_key.ensure_key_file(config.DASHBOARD_SECRET_KEY_FILE)
+            print("Dashboard session key ready at", config.DASHBOARD_SECRET_KEY_FILE)
+        except OSError as exc:
+            print(f"WARNING: could not create {config.DASHBOARD_SECRET_KEY_FILE}: {exc}. "
+                  "Set DASHBOARD_SECRET_KEY in .env.")
 
 
 def _cmd_add(args):  # pragma: no cover - side effect
@@ -411,6 +422,26 @@ def _cmd_check_channels(args):
     print(json.dumps(asyncio.run(scan(resolve=True, apply=args.fix)), indent=2))
 
 
+def _wa_hub_reachable(timeout: float = 5) -> bool:
+    """GET the WhatsApp hub /health with the bearer token when one is configured.
+
+    The hub requires the token on every route, so a bare request would report a
+    healthy hub as down.
+    """
+    import urllib.request
+
+    headers = {}
+    if config.WA_HUB_TOKEN:
+        headers["Authorization"] = f"Bearer {config.WA_HUB_TOKEN}"
+    request = urllib.request.Request(
+        config.WA_HUB_URL.rstrip("/") + "/health", headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status == 200
+    except Exception:
+        return False
+
+
 def _cmd_doctor(args):  # pragma: no cover - side effect
     """Check selected local configuration and service health signals.
 
@@ -426,7 +457,6 @@ def _cmd_doctor(args):  # pragma: no cover - side effect
     db.init()
     import base64
     import json
-    import urllib.request
 
     checks = []
 
@@ -453,11 +483,7 @@ def _cmd_doctor(args):  # pragma: no cover - side effect
         checks.append((f"Publisher ID matches credential claim ({ek_pubid})", pub_ok))
 
     # 3) WhatsApp hub reachable
-    try:
-        with urllib.request.urlopen(config.WA_HUB_URL + "/health", timeout=5) as r:
-            wa_ok = r.status == 200
-    except Exception:
-        wa_ok = False
+    wa_ok = _wa_hub_reachable()
     checks.append((f"WhatsApp hub reachable @ {config.WA_HUB_URL}", wa_ok))
 
     # 4) Telegram creds present (needed to create channels)
@@ -1053,7 +1079,7 @@ def _cmd_amazon_scan(args):
     """What Amazon links a source carries, and whose tag each creator's post gets."""
     import json as _json
 
-    from . import amazon_watch, db, link_router
+    from . import amazon_watch, db
 
     text = args.text or ""
     if args.file:

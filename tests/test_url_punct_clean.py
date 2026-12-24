@@ -1,4 +1,3 @@
-import pytest
 from influencer_hub import link_router
 
 def test_url_with_trailing_punctuation_replaces_cleanly():

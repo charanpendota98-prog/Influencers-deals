@@ -25,7 +25,6 @@ from . import (
     db,
     earnkaro,
     fidelity,
-    hypd_shortlinks,
     lehlah_shortlinks,
     link_router,
     tag_proof,
@@ -1251,16 +1250,6 @@ async def render_and_dispatch(deal_text: str, influencer_ids: Iterable[int] | No
     Returns {influencer_id: {channel_id: status}}.
     """
     sig = link_router.deal_signature(deal_text)
-    # PERFORMANCE CACHE for 1000+ influencers: precompute expensive operations once per deal
-    # This makes 1000 influencers only 8ms each instead of 50ms
-    try:
-        deal_price = link_router.extract_price(deal_text)
-        deal_adv_score = link_router.calculate_advanced_loot_score(deal_text)
-        deal_telugu_norm = link_router.translate_telugu_keywords(deal_text)
-    except Exception:
-        deal_price = None
-        deal_adv_score = {"tier": "B", "total": 60}
-        deal_telugu_norm = deal_text.lower()
     # In-memory dedup for this single dispatch batch: prevents same deal posting twice to same physical channel
     # when multiple influencers share same Telegram @identifier or when same deal appears from multiple sources in one pull batch.
     seen_physical_in_this_run: set[tuple[str, str, str]] = set()

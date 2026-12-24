@@ -266,7 +266,6 @@ def audit_text(
 
 
 def _creator_routing(influencer: dict, channel: dict) -> tuple[str, str]:
-    from . import config
 
     from . import accounts
 

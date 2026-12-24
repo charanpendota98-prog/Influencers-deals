@@ -21,9 +21,8 @@ from __future__ import annotations
 import asyncio
 import re
 
-import pytest
 
-from influencer_hub import config, db, fidelity, link_router, pipeline
+from influencer_hub import db, fidelity, link_router, pipeline
 
 MIXED_SOURCE = (
     "🔥 BOAT AIRDOPES 141\n"

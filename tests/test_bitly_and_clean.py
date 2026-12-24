@@ -1,7 +1,6 @@
 import asyncio
-from unittest.mock import patch, MagicMock
-import pytest
-from influencer_hub import bitly_client, link_router as lr, config
+from unittest.mock import patch
+from influencer_hub import bitly_client, link_router as lr
 
 
 def test_clean_source_post_removes_promos_and_keeps_title():

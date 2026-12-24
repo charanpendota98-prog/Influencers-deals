@@ -181,7 +181,7 @@ def scan(influencers: list[dict] | None = None,
                  "role": str(channel.get("role") or "broadcast"),
                  "identifier": str(channel.get("identifier") or "")}
         by_channel.setdefault(key, []).append(entry)
-    for key, entries in sorted(by_channel.items()):
+    for _key, entries in sorted(by_channel.items()):
         creator_ids = sorted({entry["id"] for entry in entries})
         if len(creator_ids) < 2:
             continue
@@ -227,7 +227,7 @@ def scan(influencers: list[dict] | None = None,
         name = str(inf.get("name") or "").strip().lower()
         if name:
             by_name.setdefault(name, []).append(inf)
-    for name, owners in sorted(by_name.items()):
+    for _name, owners in sorted(by_name.items()):
         if len(owners) < 2:
             continue
         ids = ", ".join(f"#{int(profile.get('id') or 0)}" for profile in owners)

@@ -268,7 +268,6 @@ def test_the_exported_csv_round_trips_through_the_smart_parser(hub, monkeypatch)
 
 
 def test_the_cli_prints_what_a_paste_would_create(hub, capsys):
-    from influencer_hub import cli
 
     # There is no CLI add verb yet; the parser is the shared contract, so the
     # JSON preview the dashboard serves is the same data the CLI would use.

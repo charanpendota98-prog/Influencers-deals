@@ -1,4 +1,3 @@
-import pytest
 import asyncio
 from unittest.mock import patch, AsyncMock
 from influencer_hub import db, pipeline
@@ -19,7 +18,7 @@ def test_granular_amazon_earnkaro_switches():
 
     # 3. Influencer with NEW Amazon Tag update
     inf3 = db.add_influencer("Tag Update User", "oldtag-21")
-    ch3 = db.add_channel(inf3, "telegram", "@tagupdate_chan", role="broadcast", status="ready")
+    db.add_channel(inf3, "telegram", "@tagupdate_chan", role="broadcast", status="ready")
 
     async def _run_tests():
         with patch("influencer_hub.pipeline.dispatch_to_channel", new=AsyncMock(return_value="sent")):

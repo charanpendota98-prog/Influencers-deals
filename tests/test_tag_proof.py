@@ -24,11 +24,9 @@ from __future__ import annotations
 
 import asyncio
 import json
-import sqlite3
 import time
 from unittest.mock import AsyncMock
 
-import pytest
 
 from influencer_hub import config, db, link_router, pipeline, tag_proof, worker
 
@@ -229,11 +227,11 @@ def test_every_channel_of_the_creator_gets_the_same_own_tag(monkeypatch):
     """One tag saved once: approval, main and the WhatsApp mirror all carry it."""
     wired = _wired(monkeypatch)
     inf_id = _creator(tag="ravi-21")
-    approval = db.add_channel(inf_id, "telegram", "@ravi_approve", status="ready",
+    db.add_channel(inf_id, "telegram", "@ravi_approve", status="ready",
                               role="approval")
-    main = db.add_channel(inf_id, "telegram", "@ravi_loots", status="ready",
+    db.add_channel(inf_id, "telegram", "@ravi_loots", status="ready",
                           role="broadcast")
-    wa = db.add_channel(inf_id, "whatsapp_channel", "120363012345678901@newsletter",
+    db.add_channel(inf_id, "whatsapp_channel", "120363012345678901@newsletter",
                         status="ready", role="whatsapp")
 
     asyncio.run(pipeline.render_and_dispatch(AMAZON_DEAL, influencer_ids=[inf_id],
@@ -517,7 +515,7 @@ def test_setup_page_shows_the_tag_proof_card(monkeypatch, tmp_path):
     assert "No Tag Yet" in page
     assert "1/2 channel(s) on their own tag" in page
     assert f"tag={SHARED}" in page            # shown as what would be posted today
-    assert f"Paste their own tag" in page
+    assert "Paste their own tag" in page
 
     home = client.get("/").get_data(as_text=True)
     assert "1 channel(s) held — no own Amazon tag" in home

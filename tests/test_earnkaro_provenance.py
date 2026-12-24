@@ -2,7 +2,7 @@
 import asyncio
 from unittest.mock import patch
 
-from influencer_hub import earnkaro as ek, config
+from influencer_hub import earnkaro as ek
 
 
 class _FakeResp:

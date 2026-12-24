@@ -23,7 +23,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const AUTH_ROOT = path.join(__dirname, 'auth')
 const SESSIONS_FILE = path.join(__dirname, 'sessions.json')
 
-const logger = pino({ level: process.env.WA_LOG_LEVEL || 'info' })
+export const logger = pino({ level: process.env.WA_LOG_LEVEL || 'info' })
 
 class Session {
   constructor(key, meta = {}, authRoot = AUTH_ROOT) {
@@ -606,6 +606,24 @@ export class Hub {
 
     chats.sort((a, b) => String(a.name).localeCompare(String(b.name)))
     return chats
+  }
+
+  /**
+   * Process restart: close every live socket WITHOUT logging the phone out and
+   * without forgetting the saved session. `stopping` suppresses the automatic
+   * reconnect that a closed socket would otherwise schedule; the next boot
+   * resumes each session from its saved credentials.
+   */
+  async shutdown() {
+    for (const s of this.sessions.values()) {
+      s.stopping = true
+      const sock = s.sock
+      s.sock = null
+      s.status = 'offline'
+      if (sock) {
+        try { sock.end() } catch (_) { /* best effort */ }
+      }
+    }
   }
 
   async stop(key) {

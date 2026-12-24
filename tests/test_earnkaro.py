@@ -1,6 +1,5 @@
 import asyncio
 
-import pytest
 
 from influencer_hub import earnkaro as ek
 

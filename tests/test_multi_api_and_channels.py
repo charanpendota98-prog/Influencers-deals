@@ -1,8 +1,7 @@
 import asyncio
 from unittest.mock import patch
-import pytest
 
-from influencer_hub import db, pipeline, link_router as lr, bitly_client
+from influencer_hub import db, pipeline
 
 
 def test_multi_key_bitly_support():
@@ -14,8 +13,8 @@ def test_multi_key_bitly_support():
     iid3 = db.add_influencer("Influencer Three", "tag3-21", bitly_api_key="token-three")
 
     # Add custom channel bitly override
-    c1 = db.add_channel(iid1, "telegram", "@chan1", role="broadcast", status="ready")
-    c2 = db.add_channel(iid2, "telegram", "@chan2", role="broadcast", status="ready")
+    db.add_channel(iid1, "telegram", "@chan1", role="broadcast", status="ready")
+    db.add_channel(iid2, "telegram", "@chan2", role="broadcast", status="ready")
     c3 = db.add_channel(iid3, "telegram", "@chan3", role="broadcast", status="ready", bitly_api_key="token-channel-override")
 
     inf1 = db.get_influencer(iid1)

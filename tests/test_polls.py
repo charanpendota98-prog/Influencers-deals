@@ -213,7 +213,7 @@ def test_queued_poll_is_skipped_if_admin_revokes_approval_before_delivery(poll_d
 
 def test_failed_poll_is_not_automatically_retried(poll_database, monkeypatch):
     influencer_id = db.add_influencer("Poll Failure Test", "poll-failure-21")
-    channel_id = db.add_channel(
+    db.add_channel(
         influencer_id, "telegram", "@poll_failure", role="broadcast", status="ready"
     )
     targets = polls.eligible_poll_targets(

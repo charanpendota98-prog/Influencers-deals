@@ -60,4 +60,4 @@ async def shorten_urls(urls: Iterable[str], token: str | None = None) -> dict[st
 
     async with aiohttp.ClientSession() as session:
         results = await asyncio.gather(*(shorten_one(session, u, api_token) for u in urls_list))
-    return dict(zip(urls_list, results))
+    return dict(zip(urls_list, results, strict=True))

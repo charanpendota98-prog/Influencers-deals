@@ -1,7 +1,8 @@
-# Influencer hub (Python)
+# Influencer hub (Python) — runtime dependencies only.
+# Exact pins live in requirements.lock.txt (CI and deploy install from the lock).
+# Regenerate it after changing this file; see requirements-dev.txt for test tools.
 aiohttp>=3.9,<4
 telethon>=1.36,<2
 psutil>=5.9
 flask>=3.0
 gunicorn>=22,<24
-pytest>=8.0

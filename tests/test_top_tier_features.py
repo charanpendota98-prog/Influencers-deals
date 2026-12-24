@@ -1,8 +1,7 @@
 import asyncio
 from unittest.mock import patch
-import pytest
 
-from influencer_hub import bitly_client, link_router as lr, pipeline, db
+from influencer_hub import bitly_client, link_router as lr
 
 
 def test_across_midnight_schedule_window():

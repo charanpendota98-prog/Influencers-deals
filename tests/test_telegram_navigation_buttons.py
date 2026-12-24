@@ -18,8 +18,8 @@ def test_telegram_custom_navigation_button():
                          custom_button_text="⚡ Join Our Main Loot Channel",
                          custom_button_url="https://t.me/our_main_channel")
 
-    ch_tg = db.add_channel(inf_id, "telegram", "@partner_deals", role="broadcast", status="ready")
-    ch_wa = db.add_channel(inf_id, "whatsapp", "12036300000000@g.us", role="broadcast", status="ready")
+    db.add_channel(inf_id, "telegram", "@partner_deals", role="broadcast", status="ready")
+    db.add_channel(inf_id, "whatsapp", "12036300000000@g.us", role="broadcast", status="ready")
 
     tg_calls = []
     async def mock_tg_post(identifier, text, media_path=None, button_text=None, button_url=None):

@@ -244,7 +244,6 @@ def audit_rendered_text(
                         "from the tag, not from the /dp/ path"
                     )
             else:
-                parsed = urlparse(url)
                 if link_router.is_amazon_short_host(url):
                     entry["ok"] = False
                     entry["reason"] = (
@@ -276,9 +275,15 @@ def audit_rendered_text(
                 issues.append(entry["reason"])
 
         elif kind == "meesho":
+            # Same proof the pre-dispatch predicate accepts: a stored EarnKaro
+            # proof, or an explicit affextparam2 that carries our publisher id.
             direct_ids = _explicit_affextparam2_values(url)
+            explicit_ours = bool(expected_pubid and direct_ids
+                                 and all(value == expected_pubid for value in direct_ids))
             if _stored_earnkaro_proof(url, expected_pubid):
                 entry["reason"] = "Direct Meesho destination verified for our EarnKaro publisher"
+            elif explicit_ours:
+                entry["reason"] = "Direct Meesho destination carries our EarnKaro publisher id"
             elif check_allowed("meesho") or check_allowed("hypd"):
                 entry["ok"] = False
                 entry["reason"] = f"Raw Meesho URL (no verified affiliate attribution): {url}"

@@ -32,7 +32,7 @@ def test_influencer_crud():
 
 def test_channel_crud():
     iid = db.add_influencer("Ravi", "ravi099-21")
-    cid = db.add_channel(iid, "telegram", "@raviloots", invite_link="https://t.me/x")
+    db.add_channel(iid, "telegram", "@raviloots", invite_link="https://t.me/x")
     chs = db.list_channels(iid)
     assert len(chs) == 1 and chs[0]["identifier"] == "@raviloots"
     db.update_channel(iid, "telegram", "@raviloots", status="ready")

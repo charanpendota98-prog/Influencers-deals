@@ -237,9 +237,9 @@ fi
 # ---------------------------------------------------------------------------
 # 4. dependencies (only when the locks changed)
 # ---------------------------------------------------------------------------
-if versioned requirements.txt .venv/.deploy-requirements; then
-  log "requirements.txt changed → installing Python dependencies"
-  run "$PY" -m pip install -r requirements.txt
+if versioned requirements.lock.txt .venv/.deploy-requirements; then
+  log "requirements.lock.txt changed → installing Python dependencies (exact pins)"
+  run "$PY" -m pip install -r requirements.lock.txt
   [[ "$DRY_RUN" == "1" ]] || touch .venv/.deploy-requirements
 else
   log "Python dependencies unchanged"

@@ -67,7 +67,7 @@ def test_the_digest_counts_successes_failures_and_mirrors_in_the_window(hub):
 
 
 def test_an_old_post_falls_outside_the_window(hub):
-    inf_id = _creator_with_activity()
+    _creator_with_activity()
     con = db._connect()
     old = (datetime.now(timezone.utc) - timedelta(hours=30)).isoformat(timespec="seconds")
     con.execute("UPDATE posts SET posted_at=?, created_at=?", (old, old))
@@ -193,7 +193,7 @@ def test_force_is_for_runbooks_not_for_spam(hub, monkeypatch):
 def test_the_readiness_csv_has_one_row_per_creator_and_no_secrets(hub, monkeypatch):
     monkeypatch.setattr(config, "OPS_TELEGRAM_CHANNEL", "@ops")
     db.set_global_setting("earnkaro_api_key", "top-secret-token")
-    inf_id = _creator_with_activity(mirror_ready=False)
+    _creator_with_activity(mirror_ready=False)
     db.add_influencer("Second Creator", "second-21")
 
     plan = readiness.overview()
@@ -241,7 +241,6 @@ def test_the_http_surfaces_serve_the_same_data(hub, monkeypatch, tmp_path):
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "http.sqlite3")
     db.init()
     _creator_with_activity()
-    import dashboard.app as dashboard_module
     from dashboard.app import app
 
     app.config.update(TESTING=True)

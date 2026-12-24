@@ -59,6 +59,29 @@ SERVICES = ("influencer-dashboard", "influencer-deal-worker",
             "influencer-wa-hub", "influencer-vm-watch")
 
 
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def web_exposure(bind: str, hub_env: str) -> tuple[bool, str]:
+    """Judge the dashboard's bind address against the environment.
+
+    A non-loopback bind serves plain HTTP unless a TLS proxy sits in front, and the
+    session cookie is only Secure in production. That is acceptable on a private
+    network, so this check warns (never blocks): ok when the bind is loopback, or
+    when the hub runs in production mode.
+    """
+    text = str(bind or "0.0.0.0:5000").strip()
+    host = text.rsplit(":", 1)[0].strip().strip("[]") if ":" in text else text
+    public = host not in LOOPBACK_HOSTS
+    production = str(hub_env or "").strip().lower() == "production"
+    if not public:
+        return True, f"dashboard bound to loopback ({text})"
+    if production:
+        return True, f"dashboard bound to {text} in production mode (serve it over HTTPS)"
+    return False, (f"dashboard bound to {text} while HUB_ENV is not production: "
+                   "session cookies are not Secure and the sign-in is plain HTTP")
+
+
 def _systemd_available() -> bool:
     """Is a real systemd (PID 1) running here? A container has the binary only."""
     if not Path("/run/systemd/system").is_dir():
@@ -227,6 +250,13 @@ def preflight(*, repo: Path | None = None, branch: str = "", env_path: Path | No
         set_in_file = name in keys or bool(os.getenv(name))
         add(f"env:{name}", set_in_file, f"{'set' if set_in_file else 'missing'} — {why}",
             fix=f"add {name}=… to .env")
+    exposure_ok, exposure_detail = web_exposure(
+        os.getenv("HUB_DASHBOARD_BIND", "0.0.0.0:5000"), config.HUB_ENV)
+    # Warn by default. HUB_STRICT_EXPOSURE=1 makes a public plain-HTTP bind block the deploy.
+    strict_exposure = str(os.getenv("HUB_STRICT_EXPOSURE", "")).strip().lower() in {"1", "true", "yes"}
+    add("web-exposure", exposure_ok, exposure_detail, required=strict_exposure,
+        fix="put the dashboard behind HTTPS (reverse proxy or Tailscale) with HUB_ENV=production, "
+            "or set HUB_DASHBOARD_BIND=127.0.0.1:5000")
     missing_optional = [name for name, _ in OPTIONAL_ENV_KEYS
                         if not (name in keys or os.getenv(name))]
     add("env:optional", True,

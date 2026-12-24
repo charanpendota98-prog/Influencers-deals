@@ -314,3 +314,28 @@ test('a failed pairing request reports the reason instead of a silent wait', asy
   assert.equal(state.hasCode, false)
   assert.match(state.error, /connection closed before pairing/)
 })
+
+test('process shutdown closes sockets without logging out or forgetting saved sessions', async (t) => {
+  const fixture = makeFixture(t)
+  const { hub, sockets, timers, sessionsFile } = fixture
+  const key = 'inf-21-wa'
+  const meta = { influencer_id: 21, label: 'wa' }
+  const session = await hub.start(key, meta)
+  sockets[0].emitUpdate({ connection: 'open' })
+  assert.equal(session.status, 'connected')
+
+  await hub.shutdown()
+
+  // A deploy restart must not unpair the phone: no logout, credentials kept.
+  assert.equal(sockets[0].logoutCalls, 0)
+  assert.equal(sockets[0].endCalls, 1)
+  assert.equal(session.stopping, true)
+  // The socket close that follows the end() must not schedule a reconnect.
+  sockets[0].emitUpdate({
+    connection: 'close',
+    lastDisconnect: { error: { output: { statusCode: DisconnectReason.connectionClosed } } },
+  })
+  assert.equal(timers.length, 0)
+  // The saved index still lists the session, so the next boot resumes it.
+  assert.deepEqual(JSON.parse(fs.readFileSync(sessionsFile, 'utf8')), [{ key, meta }])
+})

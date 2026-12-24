@@ -1,7 +1,4 @@
 import asyncio
-import subprocess
-import sys
-from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import pytest
@@ -114,15 +111,6 @@ def test_heartbeat_starting_and_stale():
     assert 'stale' in str(selfcheck._worker_check({'state': 'running', 'heartbeat_at': time.time()-500})).lower()
 
 
-def test_bundle_check_and_repeat():
-    root = Path(__file__).resolve().parents[1]
-    script = root / 'patches/apply-delivery-safety.py'
-    for flag in ('--check', '--dry-run'):
-        result = subprocess.run([sys.executable, str(script), flag], capture_output=True, text=True)
-        assert result.returncode == 0, result.stdout + result.stderr
-    assert subprocess.run([sys.executable, str(script)], capture_output=True).returncode == 1
-
-
 def test_dispatch_preserves_exception_class(destination, monkeypatch):
     creator, ch = destination
     class ChatWriteForbiddenError(Exception):
@@ -134,57 +122,3 @@ def test_dispatch_preserves_exception_class(destination, monkeypatch):
         result = asyncio.run(pipeline.dispatch_to_channel({'id': creator}, row(ch), 'deal'))
         assert result.startswith('failed:ChatWriteForbiddenError:')
     assert row(ch)['status'] == 'paused'
-
-
-def test_installer_fresh_apply_and_mismatch(tmp_path):
-    import io
-    import shutil
-    import tarfile
-    root = Path(__file__).resolve().parents[1]
-    # Build a current source fixture from HEAD plus the working tree. The bundle
-    # can then be reversed to its original baseline without relying on an
-    # unavailable historical commit (Arena checkouts may be shallow).
-    archive = subprocess.check_output(['git', 'archive', 'HEAD'], cwd=root)
-    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-        tar.extractall(tmp_path)
-    paths = subprocess.check_output(
-        ['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], cwd=root
-    ).split(b'\0')
-    for encoded in paths:
-        if not encoded:
-            continue
-        relative = Path(encoded.decode())
-        if relative.as_posix() == 'patches/delivery-safety.patch':
-            continue  # copied below; a patch cannot contain itself
-        source = root / relative
-        if source.is_file():
-            destination = tmp_path / relative
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, destination)
-    for name in ('apply-delivery-safety.py', 'delivery-safety.patch'):
-        shutil.copyfile(root / 'patches' / name, tmp_path / 'patches' / name)
-    baseline = subprocess.run(
-        ['git', 'apply', '--reverse', str(tmp_path / 'patches/delivery-safety.patch')],
-        cwd=tmp_path, capture_output=True, text=True,
-    )
-    assert baseline.returncode == 0, baseline.stdout + baseline.stderr
-    script = tmp_path / 'patches/apply-delivery-safety.py'
-    def run(*args):
-        return subprocess.run([sys.executable, str(script), *args], cwd=tmp_path,
-                              capture_output=True, text=True)
-    source = tmp_path / 'influencer_hub/pipeline.py'
-    original = source.read_bytes()
-    assert run('--dry-run').returncode == 0
-    assert source.read_bytes() == original
-    assert run('--check').returncode == 1
-    # One mismatched file must prevent changes to every other file.
-    db_source = tmp_path / 'influencer_hub/db.py'
-    db_original = db_source.read_bytes()
-    source.write_text('broken target\n')
-    assert run().returncode == 2
-    assert db_source.read_bytes() == db_original
-    source.write_bytes(original)
-    applied = run()
-    assert applied.returncode == 0, applied.stdout + applied.stderr
-    assert run('--check').returncode == 0
-    assert run().returncode == 1

@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import asyncio
 
-import pytest
 from unittest.mock import AsyncMock
 
 from influencer_hub import commission_guard, config, db, earnkaro, link_router, pipeline
@@ -198,7 +197,7 @@ def test_strict_link_audit_rejects_mixed_unknown_and_unproven_earnkaro_links():
 
     # A familiar EarnKaro hostname alone is not publisher proof. A link generated
     # by this render pass is accepted as known provenance.
-    borrowed = f"https://ekaro.in/abc123?affExtParam2=999999"
+    borrowed = "https://ekaro.in/abc123?affExtParam2=999999"
     assert commission_guard.strict_link_failures(borrowed, TAG, STORE, PUB)
     assert commission_guard.strict_link_failures(
         "Deal https://ekaro.in/abc123", TAG, STORE, PUB,
@@ -922,7 +921,7 @@ def test_new_channel_posts_with_the_creators_tag_after_saving(monkeypatch, tmp_p
         influencer_ids=[influencer_id],
     ))
     assert sent, "nothing was posted to the freshly saved channel"
-    assert f"tag=mydealtag-21" in sent[0]
+    assert "tag=mydealtag-21" in sent[0]
     assert "tag=old-21" not in sent[0]
     assert f"https://ekaro.in/ek123?affExtParam2={PUB}" in sent[0]
 

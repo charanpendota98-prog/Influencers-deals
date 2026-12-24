@@ -15,12 +15,25 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -m pip install -r requirements.txt pytest pytest-asyncio
+      - run: python -m pip install -r requirements.lock.txt -r requirements-dev.txt
+      - name: lock covers every runtime requirement
+        run: |
+          python - <<'PY'
+          import re, pathlib
+          lock = {m.group(1).lower().replace("_", "-") for m in
+                  re.finditer(r"^([A-Za-z0-9_.-]+)==", pathlib.Path("requirements.lock.txt").read_text(), re.M)}
+          wanted = {re.split(r"[<>=!~\[ ;]", line.strip(), maxsplit=1)[0].lower().replace("_", "-")
+                    for line in pathlib.Path("requirements.txt").read_text().splitlines()
+                    if line.strip() and not line.lstrip().startswith("#")}
+          missing = sorted(wanted - lock)
+          raise SystemExit(f"requirements.lock.txt is missing: {missing}" if missing else 0)
+          PY
+      - run: ruff check --select F,B influencer_hub dashboard tests tools deploy
+      - run: python tools/secret_scan.py
       - run: PYTHONPATH=. python -m pytest -q tests
       - run: bash -n deploy/deploy.sh
-      - run: python patches/apply-delivery-safety.py --check
-      - run: python -m pip install pip-audit
-      - run: pip-audit -r requirements.txt
+      - run: bash -n deploy/install.sh
+      - run: pip-audit -r requirements.lock.txt
 
   whatsapp-hub:
     runs-on: ubuntu-latest
@@ -35,5 +48,7 @@ jobs:
         run: npm ci --no-audit --no-fund
       - working-directory: wa_hub
         run: npm test
+      - working-directory: tests
+        run: node --test test_channel_manager_saved_views.js
       - working-directory: wa_hub
         run: npm audit --audit-level=high

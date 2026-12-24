@@ -1,6 +1,5 @@
-import pytest
 import asyncio
-from unittest.mock import patch, AsyncMock
+from unittest.mock import patch
 from influencer_hub import db, pipeline
 
 
@@ -10,11 +9,11 @@ def test_universal_and_per_influencer_navigation_button():
 
     # 1. Influencer WITHOUT channel-specific button -> should fallback to Universal Global Button!
     inf1 = db.add_influencer("Global Fallback Inf", "tag1-21")
-    ch1 = db.add_channel(inf1, "telegram", "@target_ch1", role="broadcast", status="ready")
+    db.add_channel(inf1, "telegram", "@target_ch1", role="broadcast", status="ready")
 
     # 2. Influencer WITH custom button overriding the global button
     inf2 = db.add_influencer("Custom Inf", "tag2-21")
-    ch2 = db.add_channel(
+    db.add_channel(
         inf2, "telegram", "@target_ch2", role="broadcast", status="ready",
         custom_button_enabled=True,
         custom_button_text="Special VIP Hub 💎",
