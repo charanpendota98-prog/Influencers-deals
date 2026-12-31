@@ -31,16 +31,16 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlparse
 
 from flask import (
-    Flask, Response, abort, flash, jsonify, redirect, render_template, request,
-    url_for, session,
+    Flask, Response, abort, flash, jsonify, make_response, redirect,
+    render_template, request, url_for, session,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from influencer_hub import (
-    age, amazon_shortlinks, amazon_watch, config, creators, db, guard, hypd_shortlinks,
-    inventory, lehlah_shortlinks, link_router, onboarding, ops, presets, security,
+    age, amazon_shortlinks, amazon_watch, autopost, config, creator_links, creators, db, guard, hypd_shortlinks,
+    inventory, lehlah_shortlinks, link_router, onboarding, ops, presets, security, share_kit,
     polls, pipeline, puller, readiness, selfcheck, sources, tag_proof,
     telegram_ops, whatsapp_client, channel_navigation,
 )  # noqa: E402
@@ -712,6 +712,8 @@ def protect_dashboard_routes():
     public_endpoints = {
         "static", "login", "team_login", "healthz", "amazon_short_link",
         "meesho_hypd_short_link", "lehlah_meesho_short_link",
+        "creator_link_redirect", "creator_portal", "creator_portal_home",
+        "creator_portal_logout", "creator_share_page",
     }
     # Only protect the session cookie when the browser can actually use it:
     # a Secure cookie over plain HTTP is silently dropped, which locks the
@@ -834,7 +836,7 @@ def add_security_headers(response):
         "script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; "
         "base-uri 'self'; form-action 'self'",
     )
-    if request.endpoint not in {"static", "amazon_short_link", "meesho_hypd_short_link", "lehlah_meesho_short_link", "healthz"}:
+    if request.endpoint not in {"static", "amazon_short_link", "meesho_hypd_short_link", "lehlah_meesho_short_link", "creator_link_redirect", "healthz"}:
         response.headers.setdefault("Cache-Control", "no-store")
     return response
 
@@ -1269,6 +1271,318 @@ def lock_setup_changes():
         return jsonify({"ok": True, "unlocked": False, "remaining_seconds": 0})
     flash("Locked. The next removal will ask for the password again.", "success")
     return redirect(_local_referrer(with_reauth=False) or url_for("index"))
+
+
+@app.route("/earnings")
+def earnings_overview():
+    """Who is earning and who is not, in one screen.
+
+    Every creator appears, including the quiet ones: a creator with links and no
+    clicks is the signal, and a list of earners hides exactly that.
+    """
+    from influencer_hub import earnings as earnings_module
+
+    rows = []
+    for row in db.earnings_overview():
+        clicks = row["clicks"]
+        links = row["links"]
+        if not row["active"]:
+            verdict = "paused"
+        elif links == 0:
+            verdict = "no links yet"
+        elif clicks == 0:
+            verdict = "links but no clicks"
+        elif row["approved_paise"] == 0:
+            verdict = "clicks but no sales"
+        else:
+            verdict = "earning"
+        rows.append({
+            **row,
+            "verdict": verdict,
+            "approved": earnings_module.rupees(row["approved_paise"]),
+            "fee": earnings_module.rupees(row["fee_paise"]),
+            "payable": earnings_module.rupees(row["payable_paise"]),
+            "last_click": (row["last_click_at"] or "")[:16] or "never",
+        })
+    totals = {
+        "clicks": sum(row["clicks"] for row in rows),
+        "payable": earnings_module.rupees(sum(row["payable_paise"] for row in rows)),
+        "earning": sum(1 for row in rows if row["verdict"] == "earning"),
+        "quiet": sum(1 for row in rows if row["verdict"] in {"links but no clicks", "clicks but no sales"}),
+    }
+    return render_template("earnings.html", rows=rows, totals=totals)
+
+
+@app.route("/held")
+def held_links():
+    """The deals the system refused to post, with the reason and the retry.
+
+    A held link is invisible work: the channel is quiet and nobody knows why.
+    This page is the answer to "why did nothing go out" - the provider's own
+    message, the deal, the source, and one button to make it due again.
+    """
+    deals = db.list_deferred_deals(limit=100)
+    now = time.time()
+    rows = []
+    for deal in deals:
+        rows.append({
+            "deal_hash": deal.get("deal_hash", ""),
+            "reason": deal.get("reason", "") or "unspecified",
+            "detail": deal.get("detail", ""),
+            "source": deal.get("source", ""),
+            "attempts": int(deal.get("attempts") or 0),
+            "max_attempts": int(deal.get("max_attempts") or 0),
+            "due_in": max(0, int(float(deal.get("not_before") or 0) - now)),
+            "age": max(0, int(now - float(deal.get("created_at") or 0))),
+            "text": (deal.get("text") or "")[:280],
+        })
+    skipped = [
+        {**post, "reason": str(post.get("error") or "").replace("skipped:", "")[:160]}
+        for post in db.recent_skipped_posts(limit=50)
+    ]
+    return render_template("held.html", rows=rows, reasons=db.deferred_reasons(),
+                           skipped=skipped)
+
+
+@app.route("/held/retry", methods=["POST"])
+def retry_held_link():
+    """Make one parked deal due now, so the worker re-evaluates it."""
+    deal_hash = str(request.form.get("deal_hash") or "").strip()
+    if not deal_hash:
+        abort(400)
+    changed = db.retry_deferred(deal_hash)
+    try:
+        security.audit(_session_actor(), _session_role(), "held_link_retry",
+                       target=deal_hash[:12], detail="due now, attempts reset")
+    except Exception:  # pragma: no cover - auditing is best-effort
+        pass
+    flash("Retry queued. The worker re-checks it on its next pass."
+          if changed else "That deal is no longer parked.", "success")
+    return redirect(url_for("held_links"))
+
+
+@app.route("/c/<code>")
+def creator_portal(code: str):
+    """A creator's own read-only page. The code in the link is their credential.
+
+    Everything below is derived from the creator the code belongs to. No route
+    here accepts a creator id from the request, so one creator's session cannot
+    be pointed at another creator's numbers.
+    """
+    if not creator_links.CODE_RE.fullmatch(code):
+        abort(404)
+    creator = db.creator_for_access(code)
+    if not creator:
+        abort(404)
+    session["portal_creator_id"] = int(creator["creator_id"])
+    return _render_creator_portal(creator)
+
+
+@app.route("/c")
+def creator_portal_home():
+    """The page a creator bookmarked: their own numbers, from the session."""
+    creator_id = session.get("portal_creator_id")
+    if not creator_id:
+        return ("This page needs the link you were sent.", 401,
+                {"Content-Type": "text/plain; charset=utf-8"})
+    creator = db.creator_for_access_by_id(int(creator_id))
+    if not creator:
+        session.pop("portal_creator_id", None)
+        return ("This page needs the link you were sent.", 401,
+                {"Content-Type": "text/plain; charset=utf-8"})
+    return _render_creator_portal(creator)
+
+
+@app.route("/c/signout")
+def creator_portal_logout():
+    session.pop("portal_creator_id", None)
+    return redirect(url_for("login"))
+
+
+def _render_creator_portal(creator: dict):
+    """One creator's numbers, and nothing about anybody else."""
+    from influencer_hub import earnings as earnings_module
+
+    creator_id = int(creator["creator_id"])
+    numbers = db.creator_earnings(creator_id)
+    stats = db.creator_link_stats(creator_id)
+    base = str(config.AFFILIATE_SHORT_LINK_BASE_URL or "").rstrip("/")
+    links = [
+        {**link, "url": (f"{base}/g/{link['code']}" if base else f"/g/{link['code']}")}
+        for link in db.creator_links_list(creator_id)
+    ]
+    conversions = [
+        {**order,
+         "commission": earnings_module.rupees(order["commission_paise"]),
+         "status": str(order["status"]).capitalize()}
+        for order in db.recent_conversions(creator_id)
+    ]
+    from influencer_hub import platform_accounts as platform_module
+    from influencer_hub import qr as qr_module
+
+    accounts = platform_module.summary(creator_id)
+    for account in accounts:
+        # The tag as copy-only text plus a QR they scan themselves: never a link
+        # on our page, because the tag is theirs and this site is not.
+        account["qr_svg"] = qr_module.svg_for(account["account"]) if account["account"] else ""
+
+    # The creator's own printed QR: one code that opens their channel, their
+    # WhatsApp and their deals, so a poster printed once keeps working.
+    try:
+        share = share_kit.kit(creator_id)
+    except Exception:  # noqa: BLE001 - a missing share table must not blank the page
+        share = None
+
+    # Whether deals go into their own channel automatically, or the one thing
+    # that is missing. A named state, never a silent drop.
+    try:
+        posting = autopost.state_for(creator_id)
+    except Exception:  # noqa: BLE001 - an unreadable state must not blank the page
+        posting = None
+
+    response = make_response(render_template(
+        "creator.html",
+        creator=creator,
+        accounts=accounts,
+        stats=stats,
+        links=links,
+        conversions=conversions,
+        share=share,
+        posting=posting,
+        payable=earnings_module.rupees(numbers["payable_paise"]),
+        pending=earnings_module.rupees(numbers["pending_paise"]),
+        fee=earnings_module.rupees(numbers["fee_paise"]),
+        fee_paise=numbers["fee_paise"],
+    ))
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@app.route("/s/<code>")
+def creator_share_page(code: str):
+    """The page a creator's printed QR opens. Public, read-only, no numbers.
+
+    It offers the creator's channel and their WhatsApp, and hands the deals
+    they have ready to post into WhatsApp or Telegram as a share intent. The
+    code in the path is a share code, never the sign-in code that opens /c/:
+    a printed QR is shown to an audience, and an audience must never land on a
+    creator's earnings.
+    """
+    creator = share_kit.creator_for(code)
+    if not creator:
+        abort(404)
+    kit = share_kit.kit(int(creator["creator_id"]))
+    response = make_response(render_template("share.html", creator=creator, kit=kit))
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@app.route("/autopost")
+def autopost_page():
+    """The curated feed, and which creator's channel each deal can reach.
+
+    One screen: the bot's own state per creator, the queue in the order it will
+    be posted, and the switch that turns the lane on for one creator.
+    """
+    rows = []
+    for creator in db.list_influencers(active_only=False):
+        state = autopost.state_for(int(creator["id"]))
+        channel = state.get("channel") or {}
+        rows.append({
+            **state,
+            "last_post": db.last_post_for_channel(int(channel["id"])) if channel else None,
+            "channel_ref": str(channel.get("identifier") or ""),
+        })
+    return render_template(
+        "autopost.html",
+        rows=rows,
+        items=db.list_feed_items(50),
+        bot=autopost.bot_username(),
+        bot_ready=bool(autopost.bot_token()),
+    )
+
+
+@app.route("/autopost/feed/add", methods=["POST"])
+def autopost_feed_add():
+    """Queue one deal the operator picked out of our own sources."""
+    result = autopost.add_deal(
+        request.form.get("deal_text", ""),
+        product_url=request.form.get("product_url", ""),
+        source_ref=request.form.get("source_ref", ""),
+        created_by="operator",
+    )
+    if result.get("queued"):
+        flash(f"Queued #{result['id']} ({result.get('network') or 'no link'}).", "success")
+    elif result.get("reason") == "already_queued":
+        flash("That deal is already in the queue.", "warn")
+    else:
+        flash("Nothing to queue: the deal text was empty.", "error")
+    return redirect(url_for("autopost_page"))
+
+
+@app.route("/autopost/feed/<int:item_id>/archive", methods=["POST"])
+def autopost_feed_archive(item_id):
+    flash("Removed from the queue." if db.archive_feed_item(item_id)
+          else "That deal was already out of the queue.", "success")
+    return redirect(url_for("autopost_page"))
+
+
+@app.route("/autopost/toggle/<int:inf_id>", methods=["POST"])
+def autopost_toggle(inf_id):
+    creator = db.get_influencer(inf_id)
+    if creator:
+        db.set_autopost_enabled(inf_id, not bool(creator.get("autopost_enabled")))
+    return redirect(url_for("autopost_page"))
+
+
+@app.route("/autopost/check/<int:channel_id>", methods=["POST"])
+def autopost_check(channel_id):
+    """Ask Telegram again whether the bot may post there."""
+    channel = db.get_channel_by_id(channel_id)
+    if not channel:
+        abort(404)
+    try:
+        answer = autopost.link_channel(int(channel["influencer_id"]), channel_id)
+    except ValueError:
+        abort(404)
+    flash(f"{autopost.STATE_TEXT.get(answer['state'], ('', ''))[0]}: {answer['note']}",
+          "success" if answer["ok"] else "warn")
+    return redirect(url_for("autopost_page"))
+
+
+@app.route("/autopost/run", methods=["POST"])
+def autopost_run_now():
+    summary = autopost.run(limit=1)
+    flash(f"Posted {summary['posted']}, skipped {summary['skipped']}, "
+          f"failed {summary['failed']}" + (f" ({summary['reason']})" if summary.get("reason") else ""),
+          "success" if summary["posted"] else "warn")
+    return redirect(url_for("autopost_page"))
+
+
+@app.route("/g/<code>")
+def creator_link_redirect(code: str):
+    """Resolve one creator link, recording the click before the redirect.
+
+    /g/ is the unified creator link: the code carries the creator, the channel
+    and the product, while the tag is read from the creator record at click
+    time. The older /a/, /m/ and /l/ paths keep working for already-posted
+    links; nothing here changes them.
+    """
+    if not creator_links.CODE_RE.fullmatch(code):
+        abort(404)
+    try:
+        answer = creator_links.resolve(
+            code,
+            device=creator_links.coarse_device(request.headers.get("User-Agent", "")),
+            referrer=str(request.referrer or "")[:200],
+        )
+    except creator_links.LinkUnavailable as error:
+        if error.reason == "unknown_code":
+            abort(404)
+        return ("This link is no longer available.", 410, {"Content-Type": "text/plain; charset=utf-8"})
+    return redirect(answer["url"], code=302)
 
 
 @app.route("/a/<code>")

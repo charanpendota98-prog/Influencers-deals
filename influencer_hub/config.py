@@ -130,6 +130,11 @@ AMAZON_CREATORS_API_TIMEOUT = _int("AMAZON_CREATORS_API_TIMEOUT", 15)
 # approved LehLah links (/l/...).  The network-specific variables below remain
 # available when separate branded domains are wanted.
 AFFILIATE_SHORT_LINK_BASE_URL = _env("AFFILIATE_SHORT_LINK_BASE_URL", "").rstrip("/")
+# The address a printed creator QR must reach: this dashboard's own public
+# origin (e.g. https://hub.your-domain.in). A QR cannot hold a relative path, so
+# with this blank the share page still works but no QR is drawn. Blank inherits
+# AFFILIATE_SHORT_LINK_BASE_URL, which is already routed to this app.
+PUBLIC_BASE_URL = (_env("PUBLIC_BASE_URL", "") or AFFILIATE_SHORT_LINK_BASE_URL).rstrip("/")
 # Optional Amazon-only override. Blank inherits AFFILIATE_SHORT_LINK_BASE_URL;
 # if both are blank, Amazon stays canonical /dp/<ASIN>?tag=... .
 AMAZON_SHORT_LINK_BASE_URL = _env("AMAZON_SHORT_LINK_BASE_URL", "").rstrip("/")
@@ -152,6 +157,9 @@ TELEGRAM_OUTPUT_CHANNELS = [
 # The posting bot we optionally add as admin to created channels.
 BOT_TOKEN = _env("BOT_TOKEN")
 BOT_USERNAME = _env("BOT_USERNAME", "your_posting_bot")  # without leading @
+# How often the scheduler posts the next curated deal into each linked channel.
+# One deal per channel per tick; the queue itself is the operator's list.
+AUTOPOST_INTERVAL_SECONDS = max(60, _int("AUTOPOST_INTERVAL_SECONDS", 300))
 
 # ----- Continuous deal worker -----
 DEAL_WORKER_POLL_INTERVAL = _int("DEAL_WORKER_POLL_INTERVAL", 30)
@@ -199,6 +207,18 @@ EARNKARO_API_KEY = _env("EARNKARO_API_KEY")
 # Known owner ID used by the dashboard's vault default; explicit env/DB values override it.
 EARNKARO_PUBLISHER_ID = _env("EARNKARO_PUBLISHER_ID", "5478322")
 EARNKARO_API_URL = _env("EARNKARO_API_URL", "https://ekaro-api.affiliaters.in/api/converter/public")
+
+# ----- Flipkart Affiliate API 1.0 (orders report and product feed) -----
+# Register at affiliate.flipkart.com, then generate the API token in the account.
+# Both values go in the header of every call: Fk-Affiliate-Id, Fk-Affiliate-Token.
+FLIPKART_AFFILIATE_ID = _env("FLIPKART_AFFILIATE_ID", "")
+FLIPKART_AFFILIATE_TOKEN = _env("FLIPKART_AFFILIATE_TOKEN", "")
+FLIPKART_API_BASE = _env("FLIPKART_API_BASE", "https://affiliate-api.flipkart.net").rstrip("/")
+
+# ----- Cuelinks Publisher API v3 (one token, Myntra/Ajio/Nykaa and the rest) -----
+# Token from the Cuelinks publisher panel. Sent as "Authorization: Token <key>".
+CUELINKS_API_KEY = _env("CUELINKS_API_KEY", "")
+CUELINKS_API_BASE = _env("CUELINKS_API_BASE", "https://developers.cuelinks.com/pub_api/v3").rstrip("/")
 
 # ----- Shared deal pool (one central source list for all influencers) -----
 # Comma separated Telegram source channel usernames (without @) or t.me links.

@@ -52,6 +52,10 @@ OPTIONAL_ENV_KEYS = (
     ("EARNKARO_API_KEY", "EarnKaro conversions (central account)"),
     ("EARNKARO_PUBLISHER_ID", "EarnKaro conversions (central account)"),
     ("HYPD_STORE_ID", "HYPD / Meesho conversions (central store)"),
+    ("AFFILIATE_SHORT_LINK_BASE_URL", "creator /g/ links in posts (needs our own HTTPS host)"),
+    ("FLIPKART_AFFILIATE_ID", "Flipkart order reports"),
+    ("FLIPKART_AFFILIATE_TOKEN", "Flipkart order reports"),
+    ("CUELINKS_API_KEY", "Cuelinks conversions and links"),
     ("DASHBOARD_TEAM_PASSWORD", "the team page"),
     ("ADMIN_TOTP_SECRET", "two-factor on the admin sign-in"),
 )

@@ -961,7 +961,7 @@ def test_new_channel_with_an_unusable_tag_is_refused_with_a_message(monkeypatch,
     assert db.list_channels(influencer_id) == []  # nothing was saved
 
 
-def test_channel_override_tag_wins_over_the_creator_tag(monkeypatch, tmp_path):
+def test_the_creators_own_tag_wins_over_a_channel_override(monkeypatch, tmp_path):
     client, token = _dash_client(monkeypatch, tmp_path, "override-tag")
     influencer_id = db.add_influencer("Override Creator", "creatortag-21")
 
@@ -980,7 +980,9 @@ def test_channel_override_tag_wins_over_the_creator_tag(monkeypatch, tmp_path):
         "🔥 Deal https://www.amazon.in/dp/B08XYZ1234?tag=old-21",
         influencer_ids=[influencer_id],
     ))
-    assert "tag=channeltag-21" in sent[0]
+    # The creator's own account wins over a channel-level tag.
+    assert "tag=creatortag-21" in sent[0]
+    assert "channeltag-21" not in sent[0]
 
 
 def test_easy_setup_screen_posts_with_the_tag_typed_on_it(monkeypatch, tmp_path):

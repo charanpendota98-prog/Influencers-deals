@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ creator.name }} — deals and channels</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f4efec; color: #251f21;
+         font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 560px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 24px; margin: 4px 0 2px; }
+  .sub { color: #585254; font-size: 14px; margin-bottom: 20px; }
+  .card { background: #fff; border-radius: 14px; padding: 16px; margin-bottom: 12px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em;
+       color: #585254; margin: 22px 0 8px; }
+  .btn { display: block; text-decoration: none; text-align: center; padding: 13px 14px;
+         border-radius: 11px; font-weight: 600; margin: 8px 0; border: 1px solid #251f21; }
+  .btn.primary { background: #251f21; color: #fff; }
+  .btn.quiet { background: #fff; color: #251f21; }
+  .btn.wide { font-size: 15px; }
+  .muted { color: #585254; font-size: 13px; }
+  .muted.note { margin-top: 10px; }
+  .empty { color: #585254; padding: 6px 0; }
+  code { font-size: 13px; word-break: break-all; }
+  .deal { border-bottom: 1px solid #eae9ea; padding: 12px 0; }
+  .deal:first-child { border-top: 0; padding-top: 0; }
+  .deal:last-child { border-bottom: 0; padding-bottom: 0; }
+  .deal .top { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+  .deal .name { font-weight: 600; }
+  .foot { color: #585254; font-size: 12px; margin-top: 24px; }
+  .foot p { margin: 8px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>{{ creator.name }}</h1>
+  <div class="sub">
+    {% if creator.handle %}{{ creator.handle }} · {% endif %}their channels, and their deals ready to share
+  </div>
+
+  <h2>Where they post</h2>
+  <div class="card">
+    {% if kit.channels %}
+      {% for channel in kit.channels %}
+      <a class="btn primary wide" href="{{ channel.url }}" rel="noopener">{{ channel.title }}</a>
+      {% if channel.title != channel.label %}<div class="muted">{{ channel.label }}</div>{% endif %}
+      {% endfor %}
+    {% else %}
+    <div class="empty">No channel on record yet.</div>
+    {% endif %}
+    {% if kit.chat %}
+    <a class="btn quiet wide" href="{{ kit.chat }}" rel="noopener">Message on WhatsApp</a>
+    {% endif %}
+    {% if kit.waiting %}
+    <div class="muted note">Not live yet: {{ kit.waiting | join(', ') }}.</div>
+    {% endif %}
+  </div>
+
+  <h2>Their deals</h2>
+  <div class="card">
+    {% if kit.deals %}
+      {% for deal in kit.deals %}
+      <div class="deal">
+        <div class="top">
+          <span class="name">{{ deal.label }}</span>
+          <span class="muted">{{ deal.created_at[:10] }}</span>
+        </div>
+        {% if deal.ready %}
+        <a class="btn quiet" href="{{ deal.whatsapp }}" rel="noopener">Send on WhatsApp</a>
+        <a class="btn quiet" href="{{ deal.telegram }}" rel="noopener">Share on Telegram</a>
+        {% if deal.shown %}<div class="muted"><code>{{ deal.shown }}</code></div>{% endif %}
+        {% elif deal.reason == "no_account" %}
+        <div class="muted">Not ready: their own {{ deal.label }} tracking id is not on file yet,
+          so no link is made for this one.</div>
+        {% elif deal.reason == "bad_amazon_tag" %}
+        <div class="muted">Not ready: the {{ deal.label }} tracking id on file is not a valid one.</div>
+        {% elif deal.reason == "manual_only" %}
+        <div class="muted">This one is made inside the merchant's own portal.</div>
+        {% else %}
+        <div class="muted">Not ready yet.</div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    {% else %}
+    <div class="empty">No deals yet. They appear here as soon as one is posted.</div>
+    {% endif %}
+  </div>
+
+  <div class="foot">
+    <p>Every link above carries {{ creator.name }}'s own Amazon tracking id, so the purchase
+      credits them and nobody else. {{ kit.disclosure }}</p>
+    <p>Nothing on this page posts for them: the buttons open WhatsApp or Telegram with the link
+      ready, and they send it themselves. A WhatsApp Channel post is made inside the app.</p>
+  </div>
+</div>
+</body>
+</html>

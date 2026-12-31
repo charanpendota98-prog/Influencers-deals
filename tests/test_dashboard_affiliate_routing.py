@@ -416,8 +416,11 @@ def test_amazon_earnkaro_and_hypd_switches_route_independently(monkeypatch, tmp_
         pipeline.render_and_dispatch(mixed_deal, influencer_ids=[influencer_id])
     )
     assert result[influencer_id][channel_id] == "posted"
-    assert "tag=channelcreator-21" in posted[0]
+    # The creator's supplied account is authoritative; a channel-level tag does
+    # not re-sign their link.
+    assert "tag=profilecreator-21" in posted[0]
     assert "source-21" not in posted[0]
+    assert "channelcreator-21" not in posted[0]
     assert converted in posted[0]
     assert flipkart not in posted[0]
     assert "https://hypd.store/93944/afflink/product-token" in posted[0]

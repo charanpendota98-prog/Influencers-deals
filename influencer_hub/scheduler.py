@@ -14,7 +14,7 @@ import time
 from datetime import datetime
 import zoneinfo
 
-from . import db, pipeline, config
+from . import db, pipeline, config, autopost
 
 IST = zoneinfo.ZoneInfo("Asia/Kolkata")
 _SCHEDULER_TASK: asyncio.Task | None = None
@@ -26,6 +26,7 @@ async def _scheduler_loop():
     _RUNNING = True
     print("[scheduler] Periodic deal-highlight scheduler started.")
     last_hourly_check = -1
+    last_autopost = 0.0
 
     while _RUNNING:
         try:
@@ -50,6 +51,20 @@ async def _scheduler_loop():
                     last_hourly_check = current_hour
                 except Exception as exc:
                     print(f"[scheduler] Hourly loot highlight error: {exc}")
+
+            # CURATED FEED: one deal per linked channel, at the operator's pace.
+            # Nothing happens without a bot token, a linked channel and the
+            # per-creator switch, and the run is a no-op when the queue is empty.
+            interval = max(60, int(getattr(config, "AUTOPOST_INTERVAL_SECONDS", 300) or 300))
+            if time.time() - last_autopost >= interval:
+                last_autopost = time.time()
+                try:
+                    # Network calls happen off the event loop.
+                    summary = await asyncio.to_thread(autopost.run, 1)
+                    if summary.get("posted"):
+                        print(f"[scheduler] auto-post: {summary['posted']} posted")
+                except Exception as exc:  # noqa: BLE001 - one bad tick must not stop the loop
+                    print(f"[scheduler] auto-post error: {exc}")
 
             # Sleep 30 seconds before next check
             await asyncio.sleep(30)

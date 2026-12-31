@@ -41,6 +41,9 @@ CREATE TABLE IF NOT EXISTS influencers (
     telegram_enabled  INTEGER NOT NULL DEFAULT 1,
     whatsapp_enabled  INTEGER NOT NULL DEFAULT 1,
     added_by          TEXT NOT NULL DEFAULT '',   -- team member name / 'admin'
+    -- Whether the hub posts curated deals into this creator's own Telegram
+    -- channel. Off until the operator turns it on for that creator.
+    autopost_enabled  INTEGER NOT NULL DEFAULT 0,
     created_at        TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -65,6 +68,11 @@ CREATE TABLE IF NOT EXISTS channels (
     member_count INTEGER,
     member_count_checked_at TEXT NOT NULL DEFAULT '',
     member_count_error TEXT NOT NULL DEFAULT '',
+    -- What Telegram last said about OUR bot in this channel: linked (admin,
+    -- may post), not_admin, no_bot, error, or empty (never asked).
+    bot_state     TEXT NOT NULL DEFAULT '',
+    bot_note      TEXT NOT NULL DEFAULT '',
+    bot_checked_at TEXT NOT NULL DEFAULT '',
     created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -168,6 +176,9 @@ CREATE TABLE IF NOT EXISTS deferred_deals (
     max_attempts  INTEGER NOT NULL DEFAULT 6,
     created_at    REAL NOT NULL DEFAULT 0,
     not_before    REAL NOT NULL DEFAULT 0,
+    -- The provider's own words when a network refused the link, so the operator
+    -- can act on it instead of guessing what "held" meant.
+    detail        TEXT NOT NULL DEFAULT '',
     updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -308,6 +319,120 @@ CREATE INDEX IF NOT EXISTS idx_wa_influencer ON wa_sessions(influencer_id);
 CREATE INDEX IF NOT EXISTS idx_posts_channel_status ON posts(channel_id, status, posted_at);
 CREATE INDEX IF NOT EXISTS idx_polls_creator_created ON polls(created_by_influencer_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_poll_deliveries_poll ON poll_deliveries(poll_id);
+
+-- One row per creator and product: the link the creator's channel publishes.
+-- The destination is stored UNTAGGED on purpose. The creator's tag (or sub-id)
+-- is applied at click time, so a tag changed today still resolves correctly on
+-- a link posted months ago, and no post can carry a stale attribution.
+CREATE TABLE IF NOT EXISTS creator_links (
+    code        TEXT PRIMARY KEY,
+    network     TEXT NOT NULL,              -- amazon | generic
+    creator_id  INTEGER NOT NULL,           -- no FK: earnings history outlives a creator
+    channel_id  INTEGER NOT NULL DEFAULT 0,
+    target_url  TEXT NOT NULL,              -- canonical, untagged destination
+    merchant    TEXT NOT NULL,              -- host family checked again at click time
+    sub_id      TEXT NOT NULL DEFAULT '',   -- per-creator attribution for non-Amazon networks
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    revoked_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_creator_links_creator ON creator_links(creator_id, created_at);
+
+-- Every click, written before the redirect. Coarse on purpose: no IP address,
+-- no cookie, no user agent stored - only what is needed to prove a channel
+-- earns and to debug a bad link.
+CREATE TABLE IF NOT EXISTS link_clicks (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    code        TEXT NOT NULL,
+    creator_id  INTEGER NOT NULL,
+    channel_id  INTEGER NOT NULL DEFAULT 0,
+    clicked_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    device      TEXT NOT NULL DEFAULT '',
+    referrer    TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_link_clicks_creator_time ON link_clicks(creator_id, clicked_at);
+CREATE INDEX IF NOT EXISTS idx_link_clicks_code_time ON link_clicks(code, clicked_at);
+
+-- What the network actually paid, per order. One row per network order id, so
+-- importing the same report twice cannot pay a creator twice.
+CREATE TABLE IF NOT EXISTS conversions (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    network      TEXT NOT NULL,
+    external_id  TEXT NOT NULL,             -- the network's order/transaction id
+    creator_id   INTEGER NOT NULL,
+    channel_id   INTEGER NOT NULL DEFAULT 0,
+    link_code    TEXT NOT NULL DEFAULT '',
+    order_value_paise  INTEGER NOT NULL DEFAULT 0,   -- money is integer paise, never a float
+    commission_paise   INTEGER NOT NULL DEFAULT 0,
+    currency     TEXT NOT NULL DEFAULT 'INR',
+    status       TEXT NOT NULL DEFAULT 'pending',  -- pending | approved | rejected
+    occurred_at  TEXT NOT NULL DEFAULT '',
+    imported_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    source       TEXT NOT NULL DEFAULT 'csv',      -- csv | api | manual
+    UNIQUE(network, external_id)
+);
+CREATE INDEX IF NOT EXISTS idx_conversions_creator_time ON conversions(creator_id, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_conversions_status ON conversions(status, occurred_at);
+
+-- A creator's own way in. The code is the credential, so it is minted at random
+-- and can be revoked without touching their links or their earnings history.
+CREATE TABLE IF NOT EXISTS creator_access (
+    code        TEXT PRIMARY KEY,
+    creator_id  INTEGER NOT NULL,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    revoked_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_creator_access_creator ON creator_access(creator_id);
+
+-- The deals the operator picked out of our own sources, in the order they were
+-- added. One row per deal, so the same deal cannot be queued twice; where it
+-- went is the posts table, which is also what stops a second post.
+CREATE TABLE IF NOT EXISTS feed_items (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    deal_sig    TEXT NOT NULL UNIQUE,        -- hash of the offer text
+    deal_text   TEXT NOT NULL,               -- the offer as it will be posted, link untagged
+    product_url TEXT NOT NULL DEFAULT '',
+    network     TEXT NOT NULL DEFAULT '',    -- amazon | flipkart | other, as read when added
+    source_ref  TEXT NOT NULL DEFAULT '',    -- which of our sources it came from
+    created_by  TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    archived_at TEXT
+);
+
+-- The code behind a creator's public QR. Separate from the sign-in code on
+-- purpose: a printed QR is handed to an audience, and the sign-in code opens
+-- the creator's own money page. Revoking this one leaves both untouched.
+CREATE TABLE IF NOT EXISTS creator_share (
+    code        TEXT PRIMARY KEY,
+    creator_id  INTEGER NOT NULL,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    revoked_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_creator_share_creator ON creator_share(creator_id);
+
+-- What each creator brings to each platform. A creator's own Amazon tracking id
+-- or Flipkart affid is THEIRS: Amazon forbids generating a tag under our account
+-- for someone else, and Flipkart pays on their own affid. Nothing here falls back
+-- to a shared account, and a platform that only makes links in its own portal is
+-- recorded as manual rather than faked.
+CREATE TABLE IF NOT EXISTS creator_platform_accounts (
+    creator_id   INTEGER NOT NULL,
+    platform     TEXT NOT NULL,            -- amazon | flipkart | meesho | earnkaro
+    account_ref  TEXT NOT NULL DEFAULT '', -- their tag / affid
+    extra_ref    TEXT NOT NULL DEFAULT '', -- affExtParam1/2 or a portal note
+    verified_at  TEXT NOT NULL DEFAULT '',
+    verified_note TEXT NOT NULL DEFAULT '',
+    updated_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (creator_id, platform)
+);
+
+-- A flat fee per creator, never a share of commission: Amazon and Flipkart both
+-- forbid offering consideration for using a Special Link, and a percentage is
+-- the shape that comes closest to it.
+CREATE TABLE IF NOT EXISTS creator_fees (
+    creator_id   INTEGER PRIMARY KEY,
+    flat_fee_paise INTEGER NOT NULL DEFAULT 0,
+    updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
 """
 
 
@@ -405,7 +530,12 @@ def migrate() -> None:
             ("custom_button_url", "TEXT NOT NULL DEFAULT ''"),
             ("custom_button2_text", "TEXT NOT NULL DEFAULT ''"),
             ("custom_button2_url", "TEXT NOT NULL DEFAULT ''"),
+            ("bot_state", "TEXT NOT NULL DEFAULT ''"),
+            ("bot_note", "TEXT NOT NULL DEFAULT ''"),
+            ("bot_checked_at", "TEXT NOT NULL DEFAULT ''"),
             ("min_deal_tier", "TEXT NOT NULL DEFAULT ''"),
+            ("revenue_share_pct", "REAL NOT NULL DEFAULT 60"),
+            ("autopost_enabled", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if col not in inf_cols:
                 try:
@@ -494,6 +624,13 @@ def migrate() -> None:
         if deferred_cols and "source_token" not in deferred_cols:
             try:
                 con.execute("ALTER TABLE deferred_deals ADD COLUMN source_token TEXT NOT NULL DEFAULT ''")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column name" not in str(exc).lower():
+                    raise
+
+        if deferred_cols and "detail" not in deferred_cols:
+            try:
+                con.execute("ALTER TABLE deferred_deals ADD COLUMN detail TEXT NOT NULL DEFAULT ''")
             except sqlite3.OperationalError as exc:
                 if "duplicate column name" not in str(exc).lower():
                     raise
@@ -1792,7 +1929,7 @@ def _deferred_hash(text: str, source: str = "") -> str:
 
 
 def defer_deal(text: str, source: str = "", reason: str = "", delay_seconds: int = 300,
-               max_attempts: int = 6, source_token: str = "") -> str | None:
+               max_attempts: int = 6, source_token: str = "", detail: str = "") -> str | None:
     """Park a deal for a bounded retry instead of posting a free link.
 
     Idempotent per (source, text): re-rendering the same deal for several
@@ -1809,13 +1946,14 @@ def defer_deal(text: str, source: str = "", reason: str = "", delay_seconds: int
     try:
         con.execute(
             "INSERT INTO deferred_deals "
-            "(deal_hash, text, source, source_token, reason, attempts, max_attempts, created_at, not_before, updated_at) "
-            "VALUES (?,?,?,?,?,0,?,?,?,datetime('now')) "
+            "(deal_hash, text, source, source_token, reason, attempts, max_attempts, created_at, not_before, detail, updated_at) "
+            "VALUES (?,?,?,?,?,0,?,?,?,?,datetime('now')) "
             "ON CONFLICT(deal_hash) DO UPDATE SET "
             "source_token=CASE WHEN excluded.source_token <> '' THEN excluded.source_token ELSE deferred_deals.source_token END, "
-            "reason=excluded.reason, updated_at=excluded.updated_at",
+            "reason=excluded.reason, detail=excluded.detail, updated_at=excluded.updated_at",
             (deal_hash, body, str(source or "").strip(), str(source_token or "").strip(),
-             str(reason or "").strip(), attempts, now, now + max(0, int(delay_seconds))),
+             str(reason or "").strip(), attempts, now, now + max(0, int(delay_seconds)),
+             str(detail or "").strip()[:500]),
         )
         con.commit()
     finally:
@@ -3077,5 +3215,598 @@ def record_delivery_result(channel_id: int, result: str) -> None:
                     con.execute("INSERT INTO team_audit(at,actor,role,action,target,detail,ip) "
                                 "VALUES (datetime('now'),'watchdog','system','channel_auto_paused',?,?, '')",
                                 (str(channel_id), f"3 consecutive permanent failures: {result[:300]}"))
+    finally:
+        con.close()
+
+
+# --------------------------------------------------------------------------
+# Creator links: one row per creator and product, with the click that proves it
+# --------------------------------------------------------------------------
+
+def add_creator_link(code: str, network: str, creator_id: int, channel_id: int,
+                     target_url: str, merchant: str, sub_id: str = "") -> None:
+    """Store one minted link. Raises sqlite3.IntegrityError on a taken code."""
+    ensure_schema()
+    con = _connect()
+    try:
+        con.execute(
+            "INSERT INTO creator_links (code, network, creator_id, channel_id, target_url, merchant, sub_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (code, network, int(creator_id), int(channel_id or 0), target_url, merchant, sub_id or ""),
+        )
+        con.commit()
+    finally:
+        con.close()
+
+
+def get_creator_link(code: str) -> Optional[dict]:
+    """The stored link for a code, revoked ones included (the caller decides)."""
+    ensure_schema()
+    con = _connect()
+    try:
+        row = con.execute(
+            "SELECT code, network, creator_id, channel_id, target_url, merchant, sub_id, created_at, revoked_at "
+            "FROM creator_links WHERE code=?",
+            (str(code or ""),),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        con.close()
+
+
+def revoke_creator_link(code: str) -> bool:
+    """Stop a code resolving, without deleting its history."""
+    ensure_schema()
+    con = _connect()
+    try:
+        cur = con.execute(
+            "UPDATE creator_links SET revoked_at=datetime('now') WHERE code=? AND revoked_at IS NULL",
+            (str(code or ""),),
+        )
+        con.commit()
+        return cur.rowcount > 0
+    finally:
+        con.close()
+
+
+def record_link_click(code: str, creator_id: int, channel_id: int = 0,
+                      device: str = "", referrer: str = "") -> int:
+    """Write the click row. Called before the redirect, never after."""
+    ensure_schema()
+    con = _connect()
+    try:
+        cur = con.execute(
+            "INSERT INTO link_clicks (code, creator_id, channel_id, device, referrer) VALUES (?, ?, ?, ?, ?)",
+            (code, int(creator_id), int(channel_id or 0), (device or "")[:32], (referrer or "")[:200]),
+        )
+        con.commit()
+        return int(cur.lastrowid or 0)
+    finally:
+        con.close()
+
+
+def creator_link_stats(creator_id: int) -> dict:
+    """Links and clicks for one creator: the first number a creator asks for."""
+    ensure_schema()
+    con = _connect()
+    try:
+        links = con.execute(
+            "SELECT COUNT(*) AS n FROM creator_links WHERE creator_id=?", (int(creator_id),)
+        ).fetchone()["n"]
+        row = con.execute(
+            "SELECT COUNT(*) AS clicks, MAX(clicked_at) AS last_click_at "
+            "FROM link_clicks WHERE creator_id=?",
+            (int(creator_id),),
+        ).fetchone()
+        return {"links": int(links), "clicks": int(row["clicks"] or 0),
+                "last_click_at": row["last_click_at"] or ""}
+    finally:
+        con.close()
+
+
+def creator_amazon_tag(creator_id: int) -> str:
+    """The creator's own tag, read at click time (never cached in a link)."""
+    row = get_influencer(int(creator_id)) or {}
+    return str(row.get("amazon_tag") or "").strip()
+
+
+# --------------------------------------------------------------------------
+# Conversions and earnings: what the network paid, and what the creator gets
+# --------------------------------------------------------------------------
+
+def upsert_conversion(network: str, external_id: str, creator_id: int, *,
+                      channel_id: int = 0, link_code: str = "",
+                      order_value_paise: int = 0, commission_paise: int = 0,
+                      status: str = "pending", occurred_at: str = "",
+                      source: str = "csv") -> str:
+    """Store one network order once. Returns 'imported' or 'duplicate'."""
+    ensure_schema()
+    con = _connect()
+    try:
+        cur = con.execute(
+            "INSERT OR IGNORE INTO conversions (network, external_id, creator_id, channel_id, "
+            "link_code, order_value_paise, commission_paise, status, occurred_at, source) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (str(network), str(external_id), int(creator_id), int(channel_id or 0), link_code or "",
+             int(order_value_paise), int(commission_paise), str(status), str(occurred_at), str(source)),
+        )
+        con.commit()
+        return "imported" if cur.rowcount else "duplicate"
+    finally:
+        con.close()
+
+
+def creator_earnings(creator_id: int) -> dict:
+    """Exactly what one creator has earned, in paise, and the flat fee on it.
+
+    The commission is the creator's own: it was earned under their own tag or
+    affid. The hub charges a flat fee, never a percentage - Amazon and Flipkart
+    both bar offering consideration for using a Special Link, and a share of
+    commission is the shape that comes closest to it.
+    """
+    ensure_schema()
+    con = _connect()
+    try:
+        rows = con.execute(
+            "SELECT status, SUM(commission_paise) AS total, COUNT(*) AS orders "
+            "FROM conversions WHERE creator_id=? GROUP BY status",
+            (int(creator_id),),
+        ).fetchall()
+    finally:
+        con.close()
+
+    totals = {row["status"]: int(row["total"] or 0) for row in rows}
+    orders = {row["status"]: int(row["orders"] or 0) for row in rows}
+    approved = totals.get("approved", 0)
+    fee = flat_fee_for(int(creator_id))
+    return {
+        "approved_paise": approved,
+        "pending_paise": totals.get("pending", 0),
+        "rejected_paise": totals.get("rejected", 0),
+        "fee_paise": fee,
+        "payable_paise": max(0, approved - fee),
+        "orders": sum(orders.values()),
+    }
+
+
+def earnings_summary() -> list[dict]:
+    """One row per creator, for the operator and for the creator's own page."""
+    rows = []
+    for creator in list_influencers(active_only=False):
+        numbers = creator_earnings(int(creator["id"]))
+        rows.append({"id": creator["id"], "name": creator["name"], **numbers})
+    return rows
+
+
+def creator_id_for_name(name: str) -> Optional[int]:
+    """Match a report's creator column to a creator, case-insensitively."""
+    wanted = str(name or "").strip().casefold()
+    if not wanted:
+        return None
+    for creator in list_influencers(active_only=False):
+        if str(creator["name"]).strip().casefold() == wanted:
+            return int(creator["id"])
+        handle = str(creator.get("handle") or "").strip().lstrip("@").casefold()
+        if handle and handle == wanted.lstrip("@"):
+            return int(creator["id"])
+    return None
+
+
+def add_creator_access(code: str, creator_id: int) -> None:
+    """Store one creator sign-in code."""
+    ensure_schema()
+    con = _connect()
+    try:
+        con.execute("INSERT INTO creator_access (code, creator_id) VALUES (?, ?)",
+                    (code, int(creator_id)))
+        con.commit()
+    finally:
+        con.close()
+
+
+def creator_for_access(code: str) -> Optional[dict]:
+    """The creator a live sign-in code belongs to, or None."""
+    ensure_schema()
+    con = _connect()
+    try:
+        row = con.execute(
+            "SELECT a.creator_id, i.name, i.handle, i.amazon_tag, i.revenue_share_pct "
+            "FROM creator_access a JOIN influencers i ON i.id = a.creator_id "
+            "WHERE a.code=? AND a.revoked_at IS NULL",
+            (str(code or ""),),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        con.close()
+
+
+# ------------------------- curated feed / autopost -------------------------
+
+def get_channel_by_id(channel_id: int) -> Optional[dict]:
+    """One destination by its own id, whatever creator it belongs to."""
+    con = _connect()
+    try:
+        row = con.execute("SELECT * FROM channels WHERE id=?", (int(channel_id),)).fetchone()
+        return dict(row) if row else None
+    finally:
+        con.close()
+
+
+def set_channel_bot_state(channel_id: int, state: str, note: str = "") -> None:
+    """Record what Telegram last said about our bot in this channel."""
+    con = _connect()
+    try:
+        con.execute(
+            "UPDATE channels SET bot_state=?, bot_note=?, bot_checked_at=datetime('now') WHERE id=?",
+            (str(state or ""), str(note or "")[:300], int(channel_id)),
+        )
+        con.commit()
+    finally:
+        con.close()
+
+
+def set_autopost_enabled(influencer_id: int, enabled: bool) -> None:
+    """The per-creator switch: does the hub post into their channel at all."""
+    con = _connect()
+    try:
+        con.execute("UPDATE influencers SET autopost_enabled=? WHERE id=?",
+                    (1 if enabled else 0, int(influencer_id)))
+        con.commit()
+    finally:
+        con.close()
+
+
+def add_feed_item(deal_sig: str, deal_text: str, product_url: str = "", network: str = "",
+                  source_ref: str = "", created_by: str = "") -> Optional[int]:
+    """Queue one curated deal. Returns None when that deal is already queued."""
+    ensure_schema()
+    con = _connect()
+    try:
+        try:
+            cur = con.execute(
+                "INSERT INTO feed_items (deal_sig, deal_text, product_url, network, source_ref, created_by) "
+                "VALUES (?,?,?,?,?,?)",
+                (str(deal_sig), str(deal_text), str(product_url or ""), str(network or ""),
+                 str(source_ref or ""), str(created_by or "")),
+            )
+        except sqlite3.IntegrityError:
+            return None
+        con.commit()
+        return int(cur.lastrowid)
+    finally:
+        con.close()
+
+
+def list_feed_items(limit: int = 50) -> list[dict]:
+    """The queue, oldest first: the order a creator's channel receives it in."""
+    ensure_schema()
+    con = _connect()
+    try:
+        rows = con.execute(
+            "SELECT id, deal_sig, deal_text, product_url, network, source_ref, created_by, created_at "
+            "FROM feed_items WHERE archived_at IS NULL ORDER BY id LIMIT ?",
+            (int(limit),),
+        ).fetchall()
+        return [dict(row) for row in rows]
+    finally:
+        con.close()
+
+
+def get_feed_item(item_id: int) -> Optional[dict]:
+    ensure_schema()
+    con = _connect()
+    try:
+        row = con.execute("SELECT * FROM feed_items WHERE id=?", (int(item_id),)).fetchone()
+        return dict(row) if row else None
+    finally:
+        con.close()
+
+
+def archive_feed_item(item_id: int) -> bool:
+    """Take a deal out of the queue. What was already posted stays in the record."""
+    ensure_schema()
+    con = _connect()
+    try:
+        cur = con.execute(
+            "UPDATE feed_items SET archived_at=datetime('now') WHERE id=? AND archived_at IS NULL",
+            (int(item_id),))
+        con.commit()
+        return cur.rowcount > 0
+    finally:
+        con.close()
+
+
+def last_post_for_channel(channel_id: int) -> Optional[dict]:
+    """The newest successful post in this channel, for the operator's screen."""
+    con = _connect()
+    try:
+        row = con.execute(
+            "SELECT deal_sig, posted_at FROM posts WHERE channel_id=? AND status='posted' "
+            "ORDER BY posted_at DESC LIMIT 1",
+            (int(channel_id),),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        con.close()
+
+
+def add_creator_share(code: str, creator_id: int) -> None:
+    """Store one public share code for a creator."""
+    ensure_schema()
+    con = _connect()
+    try:
+        con.execute("INSERT INTO creator_share (code, creator_id) VALUES (?, ?)",
+                    (str(code), int(creator_id)))
+        con.commit()
+    finally:
+        con.close()
+
+
+def get_creator_share(code: str) -> Optional[dict]:
+    """The creator a live share code belongs to, with the name their page shows."""
+    ensure_schema()
+    con = _connect()
+    try:
+        row = con.execute(
+            "SELECT s.creator_id, s.created_at, i.name, i.handle "
+            "FROM creator_share s JOIN influencers i ON i.id = s.creator_id "
+            "WHERE s.code=? AND s.revoked_at IS NULL",
+            (str(code or ""),),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        con.close()
+
+
+def live_creator_share(creator_id: int) -> Optional[dict]:
+    """This creator's one live share code, if they already have one."""
+    ensure_schema()
+    con = _connect()
+    try:
+        row = con.execute(
+            "SELECT code, creator_id, created_at FROM creator_share "
+            "WHERE creator_id=? AND revoked_at IS NULL ORDER BY created_at, rowid LIMIT 1",
+            (int(creator_id),),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        con.close()
+
+
+def revoke_creator_share(code: str) -> bool:
+    """Stop a printed share code resolving; the creator and their links stay."""
+    ensure_schema()
+    con = _connect()
+    try:
+        cur = con.execute(
+            "UPDATE creator_share SET revoked_at=datetime('now') WHERE code=? AND revoked_at IS NULL",
+            (str(code or ""),))
+        con.commit()
+        return cur.rowcount > 0
+    finally:
+        con.close()
+
+
+def revoke_creator_access(code: str) -> bool:
+    ensure_schema()
+    con = _connect()
+    try:
+        cur = con.execute(
+            "UPDATE creator_access SET revoked_at=datetime('now') WHERE code=? AND revoked_at IS NULL",
+            (str(code or ""),))
+        con.commit()
+        return cur.rowcount > 0
+    finally:
+        con.close()
+
+
+def recent_conversions(creator_id: int, limit: int = 5) -> list[dict]:
+    """The creator's own last orders, newest first."""
+    ensure_schema()
+    con = _connect()
+    try:
+        rows = con.execute(
+            "SELECT network, external_id, commission_paise, status, occurred_at "
+            "FROM conversions WHERE creator_id=? ORDER BY occurred_at DESC, id DESC LIMIT ?",
+            (int(creator_id), int(limit)),
+        ).fetchall()
+        return [dict(row) for row in rows]
+    finally:
+        con.close()
+
+
+def creator_links_list(creator_id: int, limit: int = 5) -> list[dict]:
+    """The creator's own live links, newest first."""
+    ensure_schema()
+    con = _connect()
+    try:
+        rows = con.execute(
+            "SELECT code, network, target_url, created_at FROM creator_links "
+            "WHERE creator_id=? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT ?",
+            (int(creator_id), int(limit)),
+        ).fetchall()
+        return [dict(row) for row in rows]
+    finally:
+        con.close()
+
+
+def creator_for_access_by_id(creator_id: int) -> Optional[dict]:
+    """The same shape as creator_for_access, for a session that already signed in."""
+    ensure_schema()
+    con = _connect()
+    try:
+        row = con.execute(
+            "SELECT i.id AS creator_id, i.name, i.handle, i.amazon_tag, i.revenue_share_pct "
+            "FROM influencers i WHERE i.id=?",
+            (int(creator_id),),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        con.close()
+
+
+def find_creator_link(creator_id: int, channel_id: int, target_url: str) -> Optional[dict]:
+    """An existing live link for this creator, channel and target, if any.
+
+    Reusing it keeps one code per product per channel: clicks stay consolidated
+    and a retried post does not mint a second code for the same deal.
+    """
+    ensure_schema()
+    con = _connect()
+    try:
+        row = con.execute(
+            "SELECT code, network FROM creator_links WHERE creator_id=? AND channel_id=? "
+            "AND target_url=? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1",
+            (int(creator_id), int(channel_id or 0), str(target_url)),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        con.close()
+
+
+def retry_deferred(deal_hash: str) -> bool:
+    """Make a parked deal due now, with a fresh attempt budget."""
+    con = _connect()
+    try:
+        cur = con.execute(
+            "UPDATE deferred_deals SET not_before=0, attempts=0, updated_at=datetime('now') "
+            "WHERE deal_hash=?",
+            (str(deal_hash or ""),),
+        )
+        con.commit()
+        return cur.rowcount > 0
+    finally:
+        con.close()
+
+
+def recent_skipped_posts(limit: int = 50) -> list[dict]:
+    """Posts that were skipped or failed outright - the ones nobody can see.
+
+    A skipped post is not parked, so it never appears in the held queue; without
+    this list the only evidence is a quiet channel.
+    """
+    ensure_schema()
+    con = _connect()
+    try:
+        rows = con.execute(
+            "SELECT p.id, p.status, p.error, p.created_at, p.note, "
+            "       i.name AS creator, c.identifier AS channel, c.platform AS platform "
+            "FROM posts p JOIN influencers i ON i.id = p.influencer_id "
+            "JOIN channels c ON c.id = p.channel_id "
+            "WHERE p.status <> 'posted' ORDER BY p.id DESC LIMIT ?",
+            (max(1, min(200, int(limit or 50))),),
+        ).fetchall()
+        return [dict(row) for row in rows]
+    finally:
+        con.close()
+
+
+def earnings_overview() -> list[dict]:
+    """Every creator's links, clicks, approved money and payable, in one pass.
+
+    Includes the quiet ones on purpose: a creator with links and no clicks is the
+    signal an operator needs, and it is invisible in a list of earners.
+    """
+    rows = []
+    for creator in list_influencers(active_only=False):
+        stats = creator_link_stats(int(creator["id"]))
+        money = creator_earnings(int(creator["id"]))
+        rows.append({
+            "id": creator["id"],
+            "name": creator["name"],
+            "active": bool(creator.get("active")),
+            "links": stats["links"],
+            "clicks": stats["clicks"],
+            "last_click_at": stats["last_click_at"],
+            "approved_paise": money["approved_paise"],
+            "payable_paise": money["payable_paise"],
+            "fee_paise": money["fee_paise"],
+            "orders": money["orders"],
+        })
+    return rows
+
+
+def set_platform_account(creator_id: int, platform: str, account_ref: str = "",
+                         extra_ref: str = "") -> None:
+    ensure_schema()
+    con = _connect()
+    try:
+        con.execute(
+            "INSERT INTO creator_platform_accounts (creator_id, platform, account_ref, extra_ref) "
+            "VALUES (?,?,?,?) ON CONFLICT(creator_id, platform) DO UPDATE SET "
+            "account_ref=excluded.account_ref, extra_ref=excluded.extra_ref, "
+            "updated_at=datetime('now')",
+            (int(creator_id), str(platform), str(account_ref or "").strip(),
+             str(extra_ref or "").strip()),
+        )
+        con.commit()
+    finally:
+        con.close()
+
+
+def get_platform_account(creator_id: int, platform: str) -> Optional[dict]:
+    ensure_schema()
+    con = _connect()
+    try:
+        row = con.execute(
+            "SELECT creator_id, platform, account_ref, extra_ref, verified_at, verified_note "
+            "FROM creator_platform_accounts WHERE creator_id=? AND platform=?",
+            (int(creator_id), str(platform)),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        con.close()
+
+
+def list_platform_accounts(creator_id: int) -> list[dict]:
+    ensure_schema()
+    con = _connect()
+    try:
+        rows = con.execute(
+            "SELECT creator_id, platform, account_ref, extra_ref, verified_at, verified_note "
+            "FROM creator_platform_accounts WHERE creator_id=? ORDER BY platform",
+            (int(creator_id),),
+        ).fetchall()
+        return [dict(row) for row in rows]
+    finally:
+        con.close()
+
+
+def mark_platform_verified(creator_id: int, platform: str, ok: bool, note: str = "") -> None:
+    ensure_schema()
+    con = _connect()
+    try:
+        con.execute(
+            "UPDATE creator_platform_accounts SET verified_at=CASE WHEN ? THEN datetime('now') ELSE '' END, "
+            "verified_note=?, updated_at=datetime('now') WHERE creator_id=? AND platform=?",
+            (1 if ok else 0, str(note or "")[:300], int(creator_id), str(platform)),
+        )
+        con.commit()
+    finally:
+        con.close()
+
+
+def set_flat_fee(creator_id: int, flat_fee_paise: int) -> None:
+    ensure_schema()
+    con = _connect()
+    try:
+        con.execute(
+            "INSERT INTO creator_fees (creator_id, flat_fee_paise) VALUES (?,?) "
+            "ON CONFLICT(creator_id) DO UPDATE SET flat_fee_paise=excluded.flat_fee_paise, "
+            "updated_at=datetime('now')",
+            (int(creator_id), max(0, int(flat_fee_paise))),
+        )
+        con.commit()
+    finally:
+        con.close()
+
+
+def flat_fee_for(creator_id: int) -> int:
+    ensure_schema()
+    con = _connect()
+    try:
+        row = con.execute("SELECT flat_fee_paise FROM creator_fees WHERE creator_id=?",
+                          (int(creator_id),)).fetchone()
+        return int(row["flat_fee_paise"]) if row else 0
     finally:
         con.close()

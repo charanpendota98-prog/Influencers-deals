@@ -196,7 +196,7 @@ def test_mirror_respects_the_destination_amazon_only_policy(wired):
     assert wired["sent"] == []
 
 
-def test_mirror_uses_the_whatsapp_channel_override_tag_when_set(wired):
+def test_a_channel_override_no_longer_re_signs_a_creators_link(wired):
     inf_id = _creator("Override Creator", "overridecreator-21")
     _tg_id, wa_id = _channels(
         inf_id,
@@ -208,10 +208,10 @@ def test_mirror_uses_the_whatsapp_channel_override_tag_when_set(wired):
 
     assert len(wired["sent"]) == 1
     mirror_text = wired["sent"][0][2]
-    assert "tag=wachannel-99" in mirror_text
-    assert "overridecreator-21" not in mirror_text
-    assert accounts.creator_amazon_tag(db.get_influencer(inf_id),
-                                      db.list_channels(inf_id)[1]) == "wachannel-99"
+    # The creator's own account is authoritative: an operator-set channel tag
+    # does not replace it, so the mirror carries the same tag as the main post.
+    assert "tag=overridecreator-21" in mirror_text
+    assert "wachannel-99" not in mirror_text
 
 
 def test_mirror_waits_for_a_ready_whatsapp_destination(wired):

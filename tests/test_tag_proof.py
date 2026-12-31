@@ -267,7 +267,10 @@ def test_an_approval_channel_is_held_too_by_design(monkeypatch):
     assert db.count_deferred_deals() == 1
 
 
-def test_off_switch_restores_fallback_signing(monkeypatch):
+def test_the_off_switch_does_not_bring_back_our_shared_tag(monkeypatch):
+    """REQUIRE_OWN_AMAZON_TAG=off used to sign with the hub's shared tag. It no
+    longer does: a creator with no tag of their own does not post, because a
+    post signed by our account earns into the wrong pocket."""
     wired = _wired(monkeypatch)
     monkeypatch.setattr(config, "REQUIRE_OWN_AMAZON_TAG", False)
     inf_id = db.add_influencer("No Tag Yet", "")
@@ -277,10 +280,8 @@ def test_off_switch_restores_fallback_signing(monkeypatch):
     result = asyncio.run(pipeline.render_and_dispatch(
         AMAZON_DEAL, influencer_ids=[inf_id], source_channel="loot_source"))
 
-    assert result[inf_id][ch_id] == "posted"
-    assert f"tag={SHARED}" in wired["posted"][0][1]
-    assert db.count_deferred_deals() == 0
-
+    assert result[inf_id][ch_id] == "skipped:no_account"
+    assert wired["posted"] == []
 
 def test_a_held_deal_keeps_its_retry_slot_instead_of_being_dropped(monkeypatch):
     """The worker must not treat "held for a tag" as "processed"."""

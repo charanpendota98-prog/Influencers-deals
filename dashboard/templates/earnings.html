@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Who is earning</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f4efec; color: #251f21;
+         font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 20px 16px 48px; }
+  h1 { font-size: 22px; margin: 4px 0 2px; }
+  .sub { color: #585254; font-size: 13px; margin-bottom: 16px; }
+  .totals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 16px; }
+  .total { background: #fff; border-radius: 14px; padding: 12px; }
+  .total .label { color: #585254; font-size: 12px; }
+  .total .value { font-size: 19px; font-weight: 600; margin-top: 3px; }
+  .card { background: #fff; border-radius: 14px; padding: 14px 16px; margin-bottom: 10px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+  .name { font-weight: 600; }
+  .verdict { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: #f4efec; color: #585254; white-space: nowrap; }
+  .verdict.earning { background: #e8f1ee; color: #2f6b5f; }
+  .verdict.quiet { background: #fdecec; color: #a3272f; }
+  .muted { color: #585254; font-size: 13px; }
+  .empty { color: #585254; padding: 18px 0; }
+  a { color: #251f21; }
+  @media (max-width: 360px) { .totals { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Who is earning</h1>
+  <div class="sub">Every creator, including the quiet ones. Approved money only counts after the network confirms it.</div>
+
+  <div class="totals">
+    <div class="total"><div class="label">Clicks</div><div class="value">{{ totals.clicks }}</div></div>
+    <div class="total"><div class="label">Payable</div><div class="value">₹{{ totals.payable }}</div></div>
+    <div class="total"><div class="label">Earning / quiet</div><div class="value">{{ totals.earning }} / {{ totals.quiet }}</div></div>
+  </div>
+
+  {% if rows %}
+    {% for row in rows %}
+    <div class="card">
+      <div class="row">
+        <span class="name">{{ row.name }}</span>
+        <span class="verdict {% if row.verdict == 'earning' %}earning{% elif row.verdict in ['links but no clicks','clicks but no sales'] %}quiet{% endif %}">{{ row.verdict }}</span>
+      </div>
+      <div class="muted">
+        {{ row.links }} links · {{ row.clicks }} clicks · last click {{ row.last_click }}
+      </div>
+      <div class="muted">
+        {{ row.orders }} orders · approved ₹{{ row.approved }} · flat fee ₹{{ row.fee }} · payable ₹{{ row.payable }}
+      </div>
+    </div>
+    {% endfor %}
+  {% else %}
+    <div class="card"><div class="empty">No creators yet.</div></div>
+  {% endif %}
+
+  <div class="muted" style="margin-top:18px"><a href="{{ url_for('held_links') }}">Held links</a> · <a href="{{ url_for('index') }}">Back to the command center</a></div>
+</div>
+</body>
+</html>
