@@ -35,7 +35,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import db, deploy, link_router, vm_watch
+from . import creator_links, cuelinks, db, deploy, earnings, flipkart, link_router, vm_watch
 from . import config
 
 
@@ -114,6 +114,259 @@ def _cmd_status(args):  # pragma: no cover - side effect
     print(" ", db.post_stats())
     print("== VM ==")
     print(" ", db.latest_vm())
+
+
+
+def _cmd_mint_link(args):  # pragma: no cover - operator side effect
+    """Mint one link per creator and product: the one-step link generator.
+
+    One URL, or a file of them, times one creator or the whole fleet. Nothing is
+    posted; this only mints codes and prints them.
+    """
+    db.init()
+    urls = list(args.url or [])
+    if args.url_file:
+        with open(args.url_file, "r", encoding="utf-8") as handle:
+            urls += [line.strip() for line in handle if line.strip() and not line.startswith("#")]
+    if not urls:
+        print("Nothing to mint: pass --url or --url-file.")
+        return 2
+
+    creators = db.list_influencers(active_only=not args.include_inactive)
+    if args.creator:
+        wanted = {int(value) for value in args.creator}
+        creators = [row for row in creators if int(row["id"]) in wanted]
+    if not creators:
+        print("No creators matched.")
+        return 2
+
+    base = str(config.AFFILIATE_SHORT_LINK_BASE_URL or "").rstrip("/")
+    minted = 0
+    for url in urls:
+        network = args.network
+        if network == "auto":
+            network = "amazon" if link_router.classify_url(url) == "amazon" else "generic"
+        for creator in creators:
+            sub_id = args.sub_id or ""
+            try:
+                code = creator_links.mint(int(creator["id"]), network, url,
+                                          channel_id=args.channel or 0, sub_id=sub_id)
+            except (ValueError, RuntimeError) as error:
+                print(f"held\t{creator['id']}\t{creator['name']}\t{network}\t{error}\t{url}")
+                continue
+            link = f"{base}/g/{code}" if base else f"/g/{code}"
+            print(f"minted\t{creator['id']}\t{creator['name']}\t{network}\t{code}\t{link}")
+            minted += 1
+    print(f"# {minted} link(s) minted for {len(creators)} creator(s) and {len(urls)} URL(s)")
+    return 0
+
+
+def _cmd_link_report(args):  # pragma: no cover - operator side effect
+    """Links and clicks per creator: the first honest number."""
+    db.init()
+    rows = db.list_influencers(active_only=not args.include_inactive)
+    print("creator_id\tname\tlinks\tclicks\tlast_click")
+    for row in rows:
+        stats = db.creator_link_stats(int(row["id"]))
+        print(f"{row['id']}\t{row['name']}\t{stats['links']}\t{stats['clicks']}\t{stats['last_click_at']}")
+    return 0
+
+
+
+def _cmd_import_conversions(args):  # pragma: no cover - operator side effect
+    """Import one network report. Safe to run twice: an order id lands once."""
+    db.init()
+    text = Path(args.file).read_text(encoding="utf-8-sig")
+    report = earnings.import_report(text, args.network, source=args.source)
+    if args.json:
+        print(json.dumps(report, indent=2))
+        return 0
+    print(f"rows read: {report['rows']}  imported: {report['imported']}  "
+          f"duplicate: {report['duplicate']}  no order id: {report['no_order_id']}  "
+          f"unattributed: {len(report['unknown_creator'])}")
+    for item in report["unknown_creator"]:
+        print(f"  ⛔ {item['external_id']}: no creator named {item['creator']!r} - "
+              f"add the creator or fix the report, then import again")
+    return 0
+
+
+def _cmd_earnings(args):  # pragma: no cover - operator side effect
+    """What each creator has earned, and what is payable after the split."""
+    db.init()
+    rows = db.earnings_summary()
+    if args.creator:
+        rows = [row for row in rows if int(row["id"]) == int(args.creator)]
+    if args.json:
+        print(json.dumps(rows, indent=2))
+        return 0
+    print("creator_id\tname\tshare\tapproved\tpending\tpayable\torders")
+    for row in rows:
+        print(f"{row['id']}\t{row['name']}\t{row['share_pct']:.0f}%\t"
+              f"{earnings.rupees(row['approved_paise'])}\t{earnings.rupees(row['pending_paise'])}\t"
+              f"{earnings.rupees(row['payable_paise'])}\t{row['orders']}")
+    return 0
+
+
+
+def _cmd_flipkart_orders(args):  # pragma: no cover - operator side effect
+    """Pull one page of Flipkart orders into the ledger. Safe to run again."""
+    db.init()
+    try:
+        report = flipkart.import_orders(args.start, args.end, status=args.status)
+    except RuntimeError as error:
+        print(f"⛔ {error}")
+        return 2
+    if args.json:
+        print(json.dumps(report, indent=2))
+        return 0
+    print(f"fetched: {report['fetched']}  imported: {report['imported']}  "
+          f"duplicate: {report['duplicate']}  unattributed: {len(report['unknown_creator'])}")
+    for item in report["unknown_creator"]:
+        print(f"  ⛔ {item['external_id']}: no creator for sub-id {item['creator']!r}")
+    return 0
+
+
+
+def _cmd_creator_link(args):  # pragma: no cover - operator side effect
+    """Mint a creator's own sign-in link and print it once."""
+    db.init()
+    if not db.get_influencer(int(args.creator)):
+        print(f"⛔ no creator with id {args.creator}")
+        return 2
+    code = creator_links.mint_access(int(args.creator))
+    print(creator_links.access_url(code))
+    return 0
+
+
+
+def _cmd_autopost_check(args):  # pragma: no cover - operator side effect
+    """Ask Telegram whether our bot may post in a creator's channel."""
+    from . import autopost
+
+    db.init()
+    if not db.get_influencer(int(args.creator)):
+        print(f"⛔ no creator with id {args.creator}")
+        return 2
+    channel = autopost.channel_for(int(args.creator))
+    if not channel:
+        print("⛔ no Telegram channel on record for this creator")
+        return 2
+    answer = autopost.link_channel(int(args.creator), int(channel["id"]))
+    print(f"{answer['state']}: {answer['note']}")
+    return 0 if answer["ok"] else 1
+
+
+def _cmd_autopost_toggle(args):  # pragma: no cover - operator side effect
+    db.init()
+    if not db.get_influencer(int(args.creator)):
+        print(f"⛔ no creator with id {args.creator}")
+        return 2
+    db.set_autopost_enabled(int(args.creator), bool(args.on))
+    print("auto-post on" if args.on else "auto-post off")
+    return 0
+
+
+def _cmd_feed_add(args):  # pragma: no cover - operator side effect
+    from . import autopost
+
+    db.init()
+    result = autopost.add_deal(args.text, product_url=args.url or "",
+                               source_ref=args.source or "", created_by="cli")
+    if result.get("queued"):
+        print(f"queued #{result['id']} ({result.get('network') or 'no link'})")
+        return 0
+    print(f"⛔ not queued: {result.get('reason')}")
+    return 1
+
+
+def _cmd_feed_list(args):  # pragma: no cover - operator side effect
+    db.init()
+    items = db.list_feed_items(int(args.limit))
+    if not items:
+        print("the queue is empty")
+        return 0
+    for item in items:
+        print(f"#{item['id']}  {item['network'] or '—':8}  {item['deal_text'][:100]}")
+    return 0
+
+
+def _cmd_autopost_run(args):  # pragma: no cover - operator side effect
+    from . import autopost
+
+    db.init()
+    summary = autopost.run(int(args.limit), creator_id=args.creator)
+    print(json.dumps(summary, indent=2) if args.json else
+          f"posted {summary['posted']} · skipped {summary['skipped']} · failed {summary['failed']}"
+          + (f" · {summary['reason']}" if summary.get("reason") else ""))
+    return 0
+
+
+def _cmd_share_kit(args):  # pragma: no cover - operator side effect
+    """Print a creator's share page and QR, so the operator can hand it over."""
+    from . import share_kit
+
+    db.init()
+    if not db.get_influencer(int(args.creator)):
+        print(f"⛔ no creator with id {args.creator}")
+        return 2
+    kit = share_kit.kit(int(args.creator))
+    if not kit["ready"]:
+        print("⛔ no public address: set PUBLIC_BASE_URL (or AFFILIATE_SHORT_LINK_BASE_URL)")
+        return 2
+    print(kit["page_url"])
+    for channel in kit["channels"]:
+        print(f"  {channel['label']}: {channel['url']}")
+    if kit["waiting"]:
+        print(f"  not live yet: {', '.join(kit['waiting'])}")
+    for deal in kit["deals"]:
+        print(f"  {deal['label']} {'ready' if deal['ready'] else 'not ready: ' + deal['reason']}")
+    if args.svg:
+        print(kit["qr_svg"])
+    return 0
+
+
+
+def _cmd_cuelinks_transactions(args):  # pragma: no cover - operator side effect
+    """Pull Cuelinks transactions into the ledger, or show one raw row first."""
+    db.init()
+    try:
+        if args.dry_run:
+            items = cuelinks.transactions(args.start, args.end)
+            if not items:
+                print("No transactions in that range.")
+                return 0
+            print(json.dumps(items[0], indent=2, default=str))
+            print(f"# {len(items)} transaction(s); nothing written (--dry-run)")
+            return 0
+        report = cuelinks.import_transactions(args.start, args.end)
+    except RuntimeError as error:
+        print(f"⛔ {error}")
+        return 2
+    if args.json:
+        print(json.dumps(report, indent=2))
+        return 0
+    print(f"fetched: {report['fetched']}  imported: {report['imported']}  "
+          f"duplicate: {report['duplicate']}  unattributed: {len(report['unknown_creator'])}")
+    for item in report["unknown_creator"]:
+        print(f"  ⛔ {item['external_id']}: no creator for sub-id {item['creator']!r}")
+    return 0
+
+
+def _cmd_cuelinks_convert(args):  # pragma: no cover - operator side effect
+    """Convert one URL, or say why it cannot earn. Nothing is posted."""
+    try:
+        answer = cuelinks.convert(args.url, sub_id=args.sub_id, shorten=args.shorten)
+    except cuelinks.NotAffiliated as error:
+        print(f"⛔ held: {error}")
+        return 1
+    except RuntimeError as error:
+        print(f"⛔ {error}")
+        return 2
+    print(answer.get("tracking_url"))
+    campaign = answer.get("campaign") or {}
+    if campaign:
+        print(f"# campaign: {campaign.get('name') or campaign.get('id')}")
+    return 0
 
 
 def _cmd_render_demo(args):  # pragma: no cover - demo
@@ -1276,6 +1529,86 @@ def build_parser() -> argparse.ArgumentParser:
     cc.set_defaults(func=_cmd_check_channels)
 
     sub.add_parser("status", help="overview of everything").set_defaults(func=_cmd_status)
+
+    ml = sub.add_parser("mint-link", help="mint one link per creator and product (nothing is posted)")
+    ml.add_argument("--url", action="append", help="product URL to mint for (repeatable)")
+    ml.add_argument("--url-file", help="file of product URLs, one per line")
+    ml.add_argument("--creator", action="append", type=int, help="creator id (repeatable); default: every creator")
+    ml.add_argument("--channel", type=int, default=0, help="channel id this link belongs to (default 0)")
+    ml.add_argument("--network", choices=["auto", "amazon", "generic"], default="auto")
+    ml.add_argument("--sub-id", default="", help="per-creator attribution for a non-Amazon network")
+    ml.add_argument("--include-inactive", action="store_true", help="include deactivated creators")
+    ml.set_defaults(func=_cmd_mint_link)
+
+    lr = sub.add_parser("link-report", help="links and clicks per creator")
+    lr.add_argument("--include-inactive", action="store_true")
+    lr.set_defaults(func=_cmd_link_report)
+
+    ic = sub.add_parser("import-conversions", help="import a network report (safe to re-run)")
+    ic.add_argument("--network", required=True, help="amazon, flipkart, cuelinks, inrdeals, meesho, hypd")
+    ic.add_argument("--file", required=True, help="CSV report downloaded from the network")
+    ic.add_argument("--source", default="csv", help="where the report came from (csv, api, manual)")
+    ic.add_argument("--json", action="store_true")
+    ic.set_defaults(func=_cmd_import_conversions)
+
+    er = sub.add_parser("earnings", help="approved, pending and payable per creator")
+    er.add_argument("--creator", type=int, default=0)
+    er.add_argument("--json", action="store_true")
+    er.set_defaults(func=_cmd_earnings)
+
+    fo = sub.add_parser("flipkart-orders", help="pull a Flipkart order report into the ledger")
+    fo.add_argument("--start", required=True, help="YYYY-MM-DD")
+    fo.add_argument("--end", required=True, help="YYYY-MM-DD")
+    fo.add_argument("--status", default="approved", choices=["approved", "pending", "tentative", "cancelled"])
+    fo.add_argument("--json", action="store_true")
+    fo.set_defaults(func=_cmd_flipkart_orders)
+
+    cl = sub.add_parser("creator-link", help="mint a creator's own read-only sign-in link")
+    cl.add_argument("--creator", type=int, required=True)
+    cl.set_defaults(func=_cmd_creator_link)
+
+    apc = sub.add_parser("autopost-check", help="ask Telegram if our bot may post in a creator's channel")
+    apc.add_argument("--creator", type=int, required=True)
+    apc.set_defaults(func=_cmd_autopost_check)
+
+    apt = sub.add_parser("autopost-toggle", help="turn auto-post on or off for one creator")
+    apt.add_argument("--creator", type=int, required=True)
+    apt.add_argument("--on", action="store_true", help="turn it on (omit for off)")
+    apt.set_defaults(func=_cmd_autopost_toggle)
+
+    fa = sub.add_parser("feed-add", help="queue one curated deal from our sources")
+    fa.add_argument("--text", required=True, help="the offer exactly as it should post")
+    fa.add_argument("--url", default="", help="the product URL, when it is not in the text")
+    fa.add_argument("--source", default="", help="which of our sources it came from")
+    fa.set_defaults(func=_cmd_feed_add)
+
+    fl = sub.add_parser("feed-list", help="the curated queue, oldest first")
+    fl.add_argument("--limit", type=int, default=50)
+    fl.set_defaults(func=_cmd_feed_list)
+
+    apr = sub.add_parser("autopost-run", help="post the next queued deal into each linked channel")
+    apr.add_argument("--limit", type=int, default=1, help="deals per channel in this pass")
+    apr.add_argument("--creator", type=int, default=None, help="only this creator")
+    apr.add_argument("--json", action="store_true")
+    apr.set_defaults(func=_cmd_autopost_run)
+
+    sk = sub.add_parser("share-kit", help="print a creator's public QR page and what it opens")
+    sk.add_argument("--creator", type=int, required=True)
+    sk.add_argument("--svg", action="store_true", help="also print the QR as inline SVG")
+    sk.set_defaults(func=_cmd_share_kit)
+
+    ct = sub.add_parser("cuelinks-transactions", help="pull Cuelinks transactions into the ledger")
+    ct.add_argument("--start", required=True, help="YYYY-MM-DD")
+    ct.add_argument("--end", required=True, help="YYYY-MM-DD")
+    ct.add_argument("--dry-run", action="store_true", help="print the first raw row and write nothing")
+    ct.add_argument("--json", action="store_true")
+    ct.set_defaults(func=_cmd_cuelinks_transactions)
+
+    cv = sub.add_parser("cuelinks-convert", help="convert one URL, or say why it cannot earn")
+    cv.add_argument("--url", required=True)
+    cv.add_argument("--sub-id", default="")
+    cv.add_argument("--shorten", action="store_true")
+    cv.set_defaults(func=_cmd_cuelinks_convert)
 
     sc = sub.add_parser(
         "self-check",

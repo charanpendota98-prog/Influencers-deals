@@ -321,7 +321,7 @@ def test_the_progress_line_counts_the_steps_that_are_really_done(client):
 def test_setup_age_is_shown_where_the_admin_looks(client):
     login(client)
     inf_id = db.add_influencer("Old Timer", "old-21", added_by="Ramesh")
-    when = (datetime.datetime.now() - datetime.timedelta(days=400)).strftime("%Y-%m-%d %H:%M:%S")
+    when = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=400)).strftime("%Y-%m-%d %H:%M:%S")
     with db._connect() as conn:
         conn.execute("UPDATE influencers SET created_at = ? WHERE id = ?", (when, inf_id))
     for path in (f"/guided?creator={inf_id}", "/setup", "/easy-setup", "/"):
@@ -340,7 +340,7 @@ def test_the_directory_can_be_sorted_and_filtered_by_setup_date(client):
     login(client)
     new_id = db.add_influencer("New One", "new-21", added_by="Mohan")
     old_id = db.add_influencer("Old One", "old-21", added_by="Ramesh")
-    when = (datetime.datetime.now() - datetime.timedelta(days=900)).strftime("%Y-%m-%d %H:%M:%S")
+    when = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=900)).strftime("%Y-%m-%d %H:%M:%S")
     with db._connect() as conn:
         conn.execute("UPDATE influencers SET created_at = ? WHERE id = ?", (when, old_id))
     newest_first = body(client.get("/setup?sort=newest"))
@@ -354,7 +354,7 @@ def test_the_directory_can_be_sorted_and_filtered_by_setup_date(client):
 def test_the_export_carries_the_setup_age_as_its_own_columns(client):
     login(client)
     inf_id = db.add_influencer("Ravi Loots", "ravi-21", added_by="Mohan")
-    when = (datetime.datetime.now() - datetime.timedelta(days=60)).strftime("%Y-%m-%d %H:%M:%S")
+    when = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=60)).strftime("%Y-%m-%d %H:%M:%S")
     with db._connect() as conn:
         conn.execute("UPDATE influencers SET created_at = ? WHERE id = ?", (when, inf_id))
     csv_text = client.get("/api/inventory.csv").get_data(as_text=True)

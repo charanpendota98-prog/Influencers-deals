@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ creator.name }} — your numbers</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f4efec; color: #251f21;
+         font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 560px; margin: 0 auto; padding: 20px 16px 48px; }
+  h1 { font-size: 22px; margin: 4px 0 2px; }
+  .sub { color: #585254; font-size: 13px; margin-bottom: 18px; }
+  .card { background: #fff; border-radius: 14px; padding: 16px; margin-bottom: 12px; }
+  .numbers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .number { background: #fff; border-radius: 14px; padding: 14px 12px; }
+  .number .label { color: #585254; font-size: 12px; }
+  .number .value { font-size: 20px; font-weight: 600; margin-top: 4px; }
+  .number .value.money { color: #4f8a7c; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em;
+       color: #585254; margin: 22px 0 8px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { padding: 10px 0; border-bottom: 1px solid #eae9ea; }
+  li:last-child { border-bottom: 0; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .muted { color: #585254; font-size: 13px; }
+  code { font-size: 13px; word-break: break-all; }
+  .empty { color: #585254; padding: 10px 0; }
+  .card.warn { background: #fdf3e7; }
+  .qr { margin-top: 8px; }
+  .qr svg { width: 200px; height: 200px; display: block; }
+  /* The share QR encodes a full address, so its symbol is denser than a tag's:
+     it keeps its own size instead of being shrunk to a thumbnail. */
+  .qr.share svg { width: 100%; max-width: 320px; height: auto; }
+  a { color: #251f21; }
+  .foot { color: #585254; font-size: 12px; margin-top: 24px; }
+  @media (max-width: 360px) { .numbers { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>{{ creator.name }}</h1>
+  <div class="sub">
+    {% if creator.handle %}{{ creator.handle }} · {% endif %}your own numbers, read only
+  </div>
+
+  {% set missing = accounts | selectattr('generator') | rejectattr('account') | list %}
+  {% if missing %}
+  <div class="card warn">
+    {% for account in missing %}
+    <div><strong>{{ account.label }} has no account on your record yet.</strong>
+    Send the person who gave you this page your {{ account.label }} tracking id and it starts working.</div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="numbers">
+    <div class="number"><div class="label">Clicks</div><div class="value">{{ stats.clicks }}</div></div>
+    <div class="number"><div class="label">Payable</div><div class="value money">₹{{ payable }}</div></div>
+    <div class="number"><div class="label">Pending</div><div class="value">₹{{ pending }}</div></div>
+  </div>
+
+  {% if posting %}
+  <h2>Your channel</h2>
+  <div class="card {% if posting.state != 'ready' %}warn{% endif %}">
+    <div><strong>{{ posting.text[0] }}</strong></div>
+    <div class="muted">
+      {{ posting.text[1] }}
+      {% if posting.bot and posting.state in ('not_linked', 'unchecked', 'not_admin') %}
+      The bot to add is <code>@{{ posting.bot }}</code>.
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+
+  <h2>Your accounts</h2>
+  <div class="card">
+    <ul>
+      {% for account in accounts %}
+      <li>
+        <div class="row">
+          <span>{{ account.label }}</span>
+          <span class="muted">{% if account.generator %}{% if account.account %}ready{% else %}not added yet{% endif %}{% else %}link made in their portal{% endif %}</span>
+        </div>
+        {% if account.account %}
+        <div class="muted"><code>{{ account.account }}</code> — copy this; it is not a link</div>
+        {% if account.qr_svg %}<div class="qr">{{ account.qr_svg | safe }}</div>{% endif %}
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+
+  <h2>Your QR</h2>
+  <div class="card">
+    {% if share and share.ready %}
+    <div class="muted">One QR, printed once. It opens this page, which carries your channel,
+      your WhatsApp and your deals with your own tag already on them. Move to a new channel
+      later and the same QR still works.</div>
+    <div class="qr share">{{ share.qr_svg | safe }}</div>
+    <div class="muted"><code>{{ share.page_url }}</code></div>
+    <div class="muted"><a href="{{ share.page_url }}" rel="noopener">Open your page</a> — that is
+      what a scan shows: no numbers, no orders.</div>
+    {% else %}
+    <div class="empty">Your QR needs the hub's public address before it can be printed.
+      Ask the person who gave you this page to set it.</div>
+    {% endif %}
+  </div>
+
+  <h2>Your links</h2>
+  <div class="card">
+    {% if links %}
+    <ul>
+      {% for link in links %}
+      <li>
+        <div class="row"><code>{{ link.url }}</code></div>
+        <div class="muted">{{ link.network }} · added {{ link.created_at[:10] }}</div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div class="empty">No links yet. They appear here as soon as a deal is posted to your channel.</div>
+    {% endif %}
+  </div>
+
+  <h2>Recent orders</h2>
+  <div class="card">
+    {% if conversions %}
+    <ul>
+      {% for order in conversions %}
+      <li>
+        <div class="row">
+          <span>{{ order.network }} · {{ order.external_id }}</span>
+          <span>{{ order.status }}</span>
+        </div>
+        <div class="muted">₹{{ order.commission }} commission · {{ order.occurred_at or "date not reported" }}</div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div class="empty">No orders yet.</div>
+    {% endif %}
+  </div>
+
+  <div class="foot">
+    Approved commission is yours: it was earned under your own account. {% if fee_paise %}The hub charges a flat fee of ₹{{ fee }}, never a share.{% else %}The hub charges no fee at the moment, and it is never a share of your commission.{% endif %} Approved orders only count
+    after the network confirms them; returned orders never do. Amazon figures are
+    self-reported, because Amazon publishes no earnings endpoint. This page is
+    read only — to change a channel, a tag or a payout, reply to the person who
+    sent you this link.
+    <br><br><a href="{{ url_for('creator_portal_logout') }}">Sign out</a>
+  </div>
+</div>
+</body>
+</html>

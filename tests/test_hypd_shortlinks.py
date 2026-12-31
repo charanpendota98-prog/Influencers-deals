@@ -54,21 +54,12 @@ def test_supplied_hypd_links_are_stable_and_redirect_without_losing_attribution(
     assert client.get("/m/aaaaaaaa").status_code == 404
 
 
-def test_pipeline_shortens_rewritten_hypd_links_with_the_configured_domain(
-    monkeypatch, tmp_path
-):
-    monkeypatch.setattr(config, "DB_PATH", tmp_path / "hypd-pipeline.sqlite3")
-    monkeypatch.setattr(
-        config, "MEESHO_SHORT_LINK_BASE_URL", "https://meesho.go.example.test"
-    )
+def test_pipeline_posts_the_hypd_link_as_it_stands(monkeypatch, tmp_path):
+    """No /m/ compaction: the HYPD affiliate URL goes out unchanged."""
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "hypd.sqlite3")
     db.init()
-    influencer_id = db.add_influencer(
-        "Meesho Branded Link", allow_amazon=False, allow_hypd=True
-    )
-    channel_id = db.add_channel(
-        influencer_id, "telegram", "@meesho_branded_link", status="ready",
-        allow_amazon=False, allow_hypd=True,
-    )
+    influencer_id = db.add_influencer("Hypd Creator", "hypd-21")
+    channel_id = db.add_channel(influencer_id, "telegram", "@hypd_creator", status="ready")
     sent = []
 
     async def fake_dispatch(_influencer, _channel, text):
@@ -84,14 +75,8 @@ def test_pipeline_shortens_rewritten_hypd_links_with_the_configured_domain(
         )
     )
     assert result[influencer_id][channel_id] == "posted"
-    match = re.search(r"https://meesho\.go\.example\.test/m/([A-Za-z0-9_-]{8})", sent[0])
-    assert match
-    record = db.get_hypd_short_link(match.group(1))
-    assert record == {
-        "target_url": HYPD_AFFILIATE_LINKS[0],
-        "store_id": "93944",
-    }
-
+    assert HYPD_AFFILIATE_LINKS[0] in sent[0]
+    assert "/m/" not in sent[0]
 
 def test_shortener_requires_owned_https_origin_and_valid_hypd_afflinks(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "hypd-invalid.sqlite3")

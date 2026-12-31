@@ -5,3 +5,4 @@ psutil>=5.9
 flask>=3.0
 gunicorn>=22,<24
 pytest>=8.0
+segno>=1.6,<2   # inline QR for a creator's tag (never a link)

@@ -38,7 +38,8 @@ def _configure(monkeypatch, tmp_path):
     db.init()
 
 
-def test_one_trusted_base_compacts_amazon_and_hypd_then_keeps_their_accounts(monkeypatch, tmp_path):
+def test_a_trusted_base_no_longer_shortens_amazon_or_hypd(monkeypatch, tmp_path):
+    """The shortener is gone for these paths: the full URLs are posted instead."""
     _configure(monkeypatch, tmp_path)
     influencer_id = db.add_influencer("Branded Creator", TAG)
     channel_id = db.add_channel(
@@ -58,15 +59,9 @@ def test_one_trusted_base_compacts_amazon_and_hypd_then_keeps_their_accounts(mon
     ))
 
     assert result[influencer_id][channel_id] == "posted"
-    amazon_match = re.search(rf"{re.escape(BASE)}/a/([A-Za-z0-9_-]{{8}})\?tag={TAG}", sent[0])
-    hypd_match = re.search(rf"{re.escape(BASE)}/m/([A-Za-z0-9_-]{{8}})", sent[0])
-    assert amazon_match and hypd_match
-    assert db.get_amazon_short_link(amazon_match.group(1))["target_url"] == AMAZON_TARGET
-    assert db.get_hypd_short_link(hypd_match.group(1))["target_url"] == HYPD_TARGET
-    assert commission_guard.our_affiliate_urls(sent[0], TAG, STORE) == [
-        amazon_match.group(0), hypd_match.group(0)
-    ]
-
+    assert f"tag={TAG}" in sent[0]
+    assert HYPD_TARGET in sent[0]
+    assert "/a/" not in sent[0] and "/m/" not in sent[0] and "/g/" not in sent[0]
 
 def test_amazon_compact_redirect_is_tag_bound_and_legacy_path_stays_live(monkeypatch, tmp_path):
     _configure(monkeypatch, tmp_path)

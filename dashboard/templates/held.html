@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Held links</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f4efec; color: #251f21;
+         font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 20px 16px 48px; }
+  h1 { font-size: 22px; margin: 4px 0 2px; }
+  .sub { color: #585254; font-size: 13px; margin-bottom: 18px; }
+  .card { background: #fff; border-radius: 14px; padding: 14px 16px; margin-bottom: 12px; }
+  .reason { font-weight: 600; }
+  .muted { color: #585254; font-size: 13px; }
+  .detail { background: #f4efec; border-radius: 8px; padding: 10px; margin-top: 8px;
+            font-size: 13px; word-break: break-word; }
+  .deal { margin-top: 8px; font-size: 13px; color: #585254; }
+  button { font: inherit; padding: 9px 14px; border-radius: 8px; border: 1px solid #251f21;
+           background: #251f21; color: #fff; min-height: 44px; }
+  .empty { color: #585254; padding: 20px 0; }
+  .flash { background: #e8f1ee; border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-size: 14px; }
+  a { color: #251f21; }
+  @media (max-width: 360px) { .card { padding: 12px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Held links</h1>
+  <div class="sub">Deals the system refused to post, and why. Nothing here went to a channel.</div>
+
+  {% with messages = get_flashed_messages() %}
+    {% for message in messages %}<div class="flash">{{ message }}</div>{% endfor %}
+  {% endwith %}
+
+  {% if reasons %}
+  <div class="card">
+    <div class="muted">By reason</div>
+    <div>{% for reason, count in reasons.items() %}<span class="reason">{{ reason }}</span> {{ count }}{% if not loop.last %} · {% endif %}{% endfor %}</div>
+  </div>
+  {% endif %}
+
+  {% if rows %}
+    {% for row in rows %}
+    <div class="card">
+      <div class="reason">{{ row.reason }}</div>
+      <div class="muted">
+        {{ row.source or "no source named" }} · {{ row.attempts }} of {{ row.max_attempts }} attempts
+        · parked {{ (row.age // 3600) }}h ago · {% if row.due_in %}due in {{ row.due_in }}s{% else %}due now{% endif %}
+      </div>
+      {% if row.detail %}<div class="detail">{{ row.detail }}</div>{% endif %}
+      <div class="deal">{{ row.text }}</div>
+      <form method="post" action="{{ url_for('retry_held_link') }}" style="margin-top:10px">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" />
+        <input type="hidden" name="deal_hash" value="{{ row.deal_hash }}" />
+        <button type="submit">Retry this deal</button>
+      </form>
+    </div>
+    {% endfor %}
+  {% else %}
+    <div class="card"><div class="empty">Nothing is held. Every deal that came in either posted or was skipped on purpose.</div></div>
+  {% endif %}
+
+
+  <h2 style="font-size:16px;margin:26px 0 8px">Skipped, not parked</h2>
+  <div class="muted" style="margin-bottom:10px">
+    These never entered the queue. They were refused outright, so there is nothing to retry -
+    but they are the reason a channel went quiet, and they should not be invisible.
+  </div>
+  {% if skipped %}
+    {% for post in skipped %}
+    <div class="card">
+      <div class="reason">{{ post.reason or "no reason recorded" }}</div>
+      <div class="muted">
+        {{ post.creator }} · {{ post.platform }} {{ post.channel }} · {{ (post.created_at or "")[:16] }}
+      </div>
+      {% if post.note %}<div class="deal">{{ post.note }}</div>{% endif %}
+    </div>
+    {% endfor %}
+  {% else %}
+    <div class="card"><div class="empty">Nothing has been skipped.</div></div>
+  {% endif %}
+  <div class="muted" style="margin-top:18px"><a href="{{ url_for('earnings_overview') }}">Who is earning</a> · <a href="{{ url_for('index') }}">Back to the command center</a></div>
+</div>
+</body>
+</html>

@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auto-post — curated feed</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f4efec; color: #251f21;
+         font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 20px 16px 48px; }
+  h1 { font-size: 22px; margin: 4px 0 2px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em;
+       color: #585254; margin: 24px 0 8px; }
+  .sub { color: #585254; font-size: 13px; margin-bottom: 16px; }
+  .card { background: #fff; border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #eae9ea; vertical-align: top; font-size: 14px; }
+  th { color: #585254; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
+  tr:last-child td { border-bottom: 0; }
+  .muted { color: #585254; font-size: 13px; }
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .pill.ready { background: #e2f1ec; color: #2f6b5c; }
+  .pill.warn { background: #fdf3e7; color: #8a5a1c; }
+  .pill.off { background: #eeeceb; color: #585254; }
+  code { font-size: 13px; word-break: break-all; }
+  textarea, input[type=text] { width: 100%; font: inherit; padding: 9px 10px; border: 1px solid #d8d4d3;
+         border-radius: 9px; background: #fff; }
+  textarea { min-height: 84px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  .row > div { flex: 1 1 240px; }
+  button { font: inherit; font-weight: 600; padding: 9px 14px; border-radius: 9px; border: 1px solid #251f21;
+           background: #251f21; color: #fff; cursor: pointer; }
+  button.quiet { background: #fff; color: #251f21; }
+  .flash { padding: 10px 12px; border-radius: 10px; margin-bottom: 10px; font-size: 14px; }
+  .flash.success { background: #e2f1ec; }
+  .flash.warn { background: #fdf3e7; }
+  .flash.error { background: #fbe6e4; }
+  .foot { color: #585254; font-size: 12px; margin-top: 24px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Auto-post</h1>
+  <div class="sub">
+    Deals picked out of our own sources, posted into each creator's own Telegram channel
+    through our bot. Each post carries that creator's own tag, built at post time.
+    {% if not bot_ready %}<br><strong>The bot token is missing, so nothing can post.</strong>
+    Set BOT_TOKEN and BOT_USERNAME.{% elif bot %}<br>The bot is <code>@{{ bot }}</code> — a creator
+    adds it to their channel as an admin, then press “Check now”.{% endif %}
+  </div>
+
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, message in messages %}
+    <div class="flash {{ category }}">{{ message }}</div>
+    {% endfor %}
+  {% endwith %}
+
+  <h2>Creators and their channels</h2>
+  <div class="card">
+    <table>
+      <tr><th>Creator</th><th>Channel</th><th>State</th><th>Last post</th><th>Auto-post</th><th></th></tr>
+      {% for row in rows %}
+      <tr>
+        <td><a href="{{ url_for('influencer_detail', inf_id=row.creator_id) }}">{{ row.name }}</a></td>
+        <td>{% if row.channel_ref %}<code>{{ row.channel_ref }}</code>{% else %}<span class="muted">none</span>{% endif %}</td>
+        <td>
+          <span class="pill {% if row.state == 'ready' %}ready{% elif row.state == 'paused' %}off{% else %}warn{% endif %}">{{ row.state }}</span>
+          {% if row.note %}<div class="muted">{{ row.note }}</div>{% endif %}
+          {% if row.checked_at %}<div class="muted">checked {{ row.checked_at }}</div>{% endif %}
+        </td>
+        <td class="muted">{% if row.last_post %}{{ row.last_post.posted_at }}{% else %}never{% endif %}</td>
+        <td>
+          <form method="post" action="{{ url_for('autopost_toggle', inf_id=row.creator_id) }}">
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" />
+            <button class="quiet" type="submit">{% if row.enabled %}On — turn off{% else %}Off — turn on{% endif %}</button>
+          </form>
+        </td>
+        <td>
+          {% if row.channel %}
+          <form method="post" action="{{ url_for('autopost_check', channel_id=row.channel.id) }}">
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" />
+            <button class="quiet" type="submit">Check now</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+
+  <h2>Queue a deal from our sources</h2>
+  <div class="card">
+    <form method="post" action="{{ url_for('autopost_feed_add') }}">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" />
+      <div class="row">
+        <div style="flex:1 1 100%">
+          <label class="muted" for="deal_text">The offer, exactly as it should post (the link is
+            re-signed with each creator's own tag)</label>
+          <textarea id="deal_text" name="deal_text" required
+            placeholder="NIRLON Shirt at ₹399 — Sizes: M, L, XL https://www.amazon.in/dp/B0D9P2M1PB"></textarea>
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <label class="muted" for="source_ref">Source it came from</label>
+          <input type="text" id="source_ref" name="source_ref" placeholder="e.g. Loot Deals TG" />
+        </div>
+        <div style="flex:0 0 auto; align-self:end">
+          <button type="submit">Queue it</button>
+        </div>
+      </div>
+    </form>
+  </div>
+
+  <h2>Queue</h2>
+  <div class="card">
+    {% if items %}
+    <table>
+      <tr><th>#</th><th>Deal</th><th>Network</th><th>Source</th><th>Queued</th><th></th></tr>
+      {% for item in items %}
+      <tr>
+        <td>{{ item.id }}</td>
+        <td>{{ item.deal_text }}</td>
+        <td>{{ item.network or "—" }}</td>
+        <td class="muted">{{ item.source_ref or "—" }}</td>
+        <td class="muted">{{ item.created_at }}</td>
+        <td>
+          <form method="post" action="{{ url_for('autopost_feed_archive', item_id=item.id) }}">
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" />
+            <button class="quiet" type="submit">Remove</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% else %}
+    <div class="muted">The queue is empty. Add a deal above.</div>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <form method="post" action="{{ url_for('autopost_run_now') }}">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}" />
+      <button type="submit">Post the next deal now</button>
+      <span class="muted">One deal per channel. The worker does this on its own schedule;
+        this button is for when you want it now.</span>
+    </form>
+  </div>
+
+  <div class="foot">
+    A deal never goes into the same channel twice: every attempt is written to the posts
+    record, and a post that already succeeded is skipped. A creator without their own
+    Amazon tag is not posted at all — the hub never signs a post with somebody else's id.
+  </div>
+</div>
+</body>
+</html>

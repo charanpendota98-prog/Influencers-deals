@@ -239,10 +239,10 @@ def test_global_bitly_key_is_not_used_for_unlisted_influencers(monkeypatch, tmp_
     assert long_url in posted[0]
 
 
-def test_first_party_amazon_short_links_preserve_influencer_tag_and_redirect(monkeypatch, tmp_path):
-    monkeypatch.setattr(config, "DB_PATH", tmp_path / "amazon-shortlinks.sqlite3")
+def test_an_amazon_post_carries_the_full_tagged_url_and_no_short_link(monkeypatch, tmp_path):
+    """Clause #30 names a redirecting page, so the creator posts the full URL."""
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "amazon-full-url.sqlite3")
     db.init()
-    monkeypatch.setattr(config, "AMAZON_SHORT_LINK_BASE_URL", "https://amz.example.test")
     influencer_id = db.add_influencer("Short-link Creator", "creator-21", bitly_api_key="unused")
     channel_id = db.add_channel(
         influencer_id, "telegram", "@short_link_creator", status="ready"
@@ -265,40 +265,21 @@ def test_first_party_amazon_short_links_preserve_influencer_tag_and_redirect(mon
             influencer_ids=[influencer_id],
         ))
         assert result[influencer_id][channel_id] == "posted"
-        match = re.search(
-            r"https://amz\.example\.test/a/([A-Za-z0-9_-]{8})\?tag=creator-21",
-            sent[0],
-        )
-        assert match
-        record = db.get_amazon_short_link(match.group(1))
-        assert record["associate_tag"] == "creator-21"
-        assert record["target_url"] == "https://www.amazon.in/dp/B0ABCDEFGH?th=1&tag=creator-21"
-
-        # The redirect preserves the tag and cannot be retargeted by changing it.
-        from dashboard.app import app
-        client = app.test_client()
-        response = client.get(f"/a/{match.group(1)}?tag=creator-21")
-        assert response.status_code == 302
-        assert response.headers["Location"] == record["target_url"]
-        # Existing /amazon/<code> posts remain valid after the compact /a/ rollout.
-        assert client.get(f"/amazon/{match.group(1)}?tag=creator-21").status_code == 302
-        assert client.get(f"/a/{match.group(1)}?tag=other-21").status_code == 404
+        assert "https://www.amazon.in/dp/B0ABCDEFGH" in sent[0]
+        assert "tag=creator-21" in sent[0]
+        assert "source-21" not in sent[0]
+        assert "/a/" not in sent[0]
+        assert "/g/" not in sent[0]
     finally:
         db.delete_influencer(influencer_id)
 
-
-def test_two_influencers_get_independent_amazon_shortlinks_and_tags(monkeypatch, tmp_path):
+def test_two_creators_each_post_their_own_tag_in_full(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "multi-amazon-tags.sqlite3")
-    monkeypatch.setattr(config, "AMAZON_SHORT_LINK_BASE_URL", "https://go.example.test")
     db.init()
     creator_one = db.add_influencer("Creator One", "creator-one-21")
     creator_two = db.add_influencer("Creator Two", "creator-two-21")
-    channel_one = db.add_channel(
-        creator_one, "telegram", "@creator_one", status="ready"
-    )
-    channel_two = db.add_channel(
-        creator_two, "telegram", "@creator_two", status="ready"
-    )
+    channel_one = db.add_channel(creator_one, "telegram", "@creator_one", status="ready")
+    channel_two = db.add_channel(creator_two, "telegram", "@creator_two", status="ready")
     sent = {}
 
     async def fake_dispatch(influencer, _channel, text):
@@ -316,31 +297,11 @@ def test_two_influencers_get_independent_amazon_shortlinks_and_tags(monkeypatch,
 
     assert results[creator_one][channel_one] == "posted"
     assert results[creator_two][channel_two] == "posted"
-    short_links = {}
-    for creator_id, tag in (
-        (creator_one, "creator-one-21"),
-        (creator_two, "creator-two-21"),
-    ):
-        match = re.search(
-            rf"https://go\.example\.test/a/([A-Za-z0-9_-]{{8}})\?tag={re.escape(tag)}",
-            sent[creator_id],
-        )
-        assert match
-        record = db.get_amazon_short_link(match.group(1))
-        assert record["associate_tag"] == tag
-        assert record["target_url"] == f"https://www.amazon.in/dp/B0ABCDEFGH?tag={tag}"
-        short_links[creator_id] = (match.group(1), tag, record["target_url"])
-
-    assert short_links[creator_one][0] != short_links[creator_two][0]
-    from dashboard.app import app
-
-    client = app.test_client()
-    for code, tag, target in short_links.values():
-        response = client.get(f"/a/{code}?tag={tag}")
-        assert response.status_code == 302
-        assert response.headers["Location"] == target
-        assert client.get(f"/a/{code}?tag=wrong-21").status_code == 404
-
+    assert "tag=creator-one-21" in sent[creator_one]
+    assert "tag=creator-two-21" in sent[creator_two]
+    assert "source-21" not in sent[creator_one] and "source-21" not in sent[creator_two]
+    for text in sent.values():
+        assert "/a/" not in text and "/g/" not in text
 
 def test_pull_recent_reads_joined_dialogs_without_invite_resolution(monkeypatch):
     class Message:

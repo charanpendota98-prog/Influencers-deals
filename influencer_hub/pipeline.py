@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+from urllib.parse import urlparse
 from collections import defaultdict
 from typing import Iterable
 
@@ -435,6 +436,164 @@ MIRROR_SOURCE_ROLES = {"broadcast"}
 MIRROR_TARGET_PLATFORMS = {"whatsapp_group", "whatsapp_channel"}
 
 
+def _supplied_tag(inf: dict) -> str:
+    """The tag the creator's post will carry, resolved the same way the builder
+    resolves it. Empty when they have none of their own."""
+    try:
+        from . import platform_accounts
+
+        return platform_accounts.resolved_amazon_tag(int(inf["id"]))
+    except Exception:  # noqa: BLE001 - a missing table must not break posting
+        return ""
+
+
+def _shortener_allowed() -> bool:
+    """Whether any platform still permits a link to pass through our redirect.
+
+    Amazon names a redirecting page in its requirements and both Amazon and
+    Flipkart bar a shortener that hides the destination, so the answer today is
+    no and the shortener is switched off rather than left dormant.
+    """
+    from . import platform_accounts
+
+    return any(platform_accounts.may_redirect(name) for name in platform_accounts.PLATFORMS)
+
+
+def _audit_view_of(text: str) -> str:
+    """The text as an audit should read it: our /g/ links replaced by what they open.
+
+    The commission guard asks "does this post carry a link that pays us". A
+    first-party /g/ link answers that question through its stored target, so the
+    audit judges the destination a click really reaches - not the wrapper, and
+    not a wrapper pointing somewhere friendly.
+    """
+    from . import creator_links
+
+    viewed = text
+    for url in link_router.find_urls(text):
+        target = creator_links.audit_target(url)
+        if target:
+            viewed = viewed.replace(url, target)
+    return viewed
+
+
+def _with_platform_links(text: str, inf: dict, ch: dict, role: str) -> tuple[str, str]:
+    """Put the creator's own account on every link, or refuse the post.
+
+    Amazon and Flipkart links carry the creator's own tracking id or affid - the
+    one they supplied - and are never shortened or redirected, so the destination
+    is visible before the click. An Amazon post also carries the disclosure line.
+    A creator who has not supplied an account does not post: a link signed by
+    somebody else earns into the wrong pocket and cannot be undone.
+    """
+    if role == "approval":
+        return text, ""
+    from . import platform_accounts
+
+    replaced = text
+    amazon_seen = False
+    try:
+        for url in sorted(set(link_router.find_urls(text)), key=len, reverse=True):
+            kind = link_router.classify_url(url)
+            host = (urlparse(url).hostname or "").lower()
+            platform = ""
+            if kind == "amazon":
+                platform = "amazon"
+            elif (host.endswith("flipkart.com") or host.endswith("shopsy.com")) \
+                    and db.get_platform_account(int(inf["id"]), "flipkart"):
+                # A direct Flipkart link is built only for a creator who brought
+                # their own affid. Otherwise the EarnKaro path converts the
+                # product, which is the route our own channels use.
+                platform = "flipkart"
+            if not platform:
+                # Manual platforms and source-attributed links are left exactly as
+                # the source posted them; the hub does not invent their links.
+                continue
+            built = platform_accounts.build(int(inf["id"]), platform, url, ch)
+            replaced = replaced.replace(url, built)
+            if platform == "amazon":
+                amazon_seen = True
+    except platform_accounts.Refused as refusal:
+        logging.getLogger(__name__).warning(
+            "link refused inf=%s ch=%s: %s (%s)", inf.get("id"), ch.get("id"),
+            refusal.reason, refusal.detail)
+        return text, f"skipped:{refusal.reason}"
+    except Exception as error:  # noqa: BLE001 - any failure holds the post
+        logging.getLogger(__name__).warning(
+            "link not built inf=%s ch=%s: %s", inf.get("id"), ch.get("id"), error)
+        return text, "skipped:creator_link_failed"
+
+    if amazon_seen:
+        replaced = platform_accounts.ensure_disclosure(replaced, "amazon")
+    return replaced, ""
+
+
+def _audit_view_of(text: str) -> str:
+    """The text as an audit should read it: our /g/ links replaced by what they open.
+
+    The commission guard asks "does this post carry a link that pays us". A
+    first-party /g/ link answers that question through its stored target, so the
+    audit judges the destination a click really reaches - not the wrapper, and
+    not a wrapper pointing somewhere friendly.
+    """
+    from . import creator_links
+
+    viewed = text
+    for url in link_router.find_urls(text):
+        target = creator_links.audit_target(url)
+        if target:
+            viewed = viewed.replace(url, target)
+    return viewed
+
+
+def _with_creator_links(text: str, inf: dict, ch: dict, role: str) -> tuple[str, str]:
+    """Replace every OUR affiliate URL with this creator's own /g/ link.
+
+    Replaced, never added alongside: after this the merchant URL does not appear
+    in the message at all, so there is no untracked link left to click and no
+    second path to the same product. The code carries the creator, so a click is
+    attributed to the channel that earned it.
+
+    A creator whose link cannot be minted does not post. Going out untagged is
+    worse than not going out: it earns nothing and it cannot be undone.
+    """
+    if role == "approval":
+        # The operator is reviewing the real destination, not a wrapped link.
+        return text, ""
+    if not str(config.AFFILIATE_SHORT_LINK_BASE_URL or "").strip():
+        # A /g/ code is only clickable when we own the host that serves it. With
+        # no public short domain configured, the post keeps the canonical
+        # affiliate URL - the same rule the compact Amazon links already follow.
+        return text, ""
+    from . import creator_links
+
+    replaced = text
+    try:
+        urls = sorted(set(link_router.find_urls(text)), key=len, reverse=True)
+        for url in urls:
+            # A /g/ link that is already this creator's is never re-minted: a
+            # mirror to another destination must carry the same code, or one
+            # deal splits its clicks across two links.
+            existing = creator_links.link_for_url(url)
+            if existing and int(existing["creator_id"]) == int(inf["id"]):
+                continue
+            kind = link_router.classify_url(url)
+            if kind not in {"amazon", "merchant", "hypd", "meesho", "lehlah"}:
+                continue
+            network = "amazon" if kind == "amazon" else "generic"
+            code = creator_links.mint_or_reuse(
+                int(inf["id"]), network, url,
+                channel_id=int(ch.get("id") or 0),
+                sub_id=f"c{int(inf['id'])}",
+            )
+            replaced = replaced.replace(url, creator_links.short_url(code))
+    except Exception as error:  # noqa: BLE001 - any minting failure holds the post
+        logging.getLogger(__name__).warning(
+            "creator link not minted inf=%s ch=%s: %s", inf.get("id"), ch.get("id"), error)
+        return text, "skipped:creator_link_failed"
+    return replaced, ""
+
+
 async def _render_and_deliver_destination(
     inf: dict,
     ch: dict,
@@ -821,16 +980,28 @@ async def _render_and_deliver_destination(
     # - Amazon links with OUR tag (e.g. mytag-21) -> verified first-party /a/<code>?tag= or Bitly fallback
     # Generic merchant links (Flipkart etc.) are already handled via EarnKaro's ekaro.in, no extra Bitly needed
     # This advanced system ensures ONLY MANA LINK KI MATHARME short avtundi, vere vallavi kaadu
+    # === CREATOR LINK: the post carries THIS creator's own /g/ link ===
+    # Wrapped before the shortener runs, so the /g/ target is the canonical
+    # merchant URL and the tag is applied at click time rather than baked into
+    # a redirect that would go stale when a creator changes tag.
+    rendered, link_problem = _with_platform_links(rendered, inf, ch, role)
+    if link_problem:
+        return _note_skip(link_problem)
+
     if role != "approval" or strict_commission:
-        from . import advanced_shortener
-        rendered = await advanced_shortener.shorten_our_links_advanced(
-            rendered, effective_amz_tag, effective_hypd_store, bitly_token=effective_bitly_key,
-            allow_bitly_fallback=not strict_commission,
-        )
-        if config.LEHLAH_SHORTLINKS_ENABLED:
-            rendered = lehlah_shortlinks.shorten_lehlah_links(rendered)
-        # Deduplicate identical short URLs (e.g., amzn.to + long link both became same bit.ly)
-        rendered = link_router.deduplicate_urls_in_text(rendered)
+        # The shortener is off unless a platform policy allows a redirect; the
+        # commission guard below always runs, because it is what proves every
+        # posted link pays us.
+        if _shortener_allowed():
+            from . import advanced_shortener
+            rendered = await advanced_shortener.shorten_our_links_advanced(
+                rendered, effective_amz_tag, effective_hypd_store, bitly_token=effective_bitly_key,
+                allow_bitly_fallback=not strict_commission,
+            )
+            if config.LEHLAH_SHORTLINKS_ENABLED:
+                rendered = lehlah_shortlinks.shorten_lehlah_links(rendered)
+            # Deduplicate identical short URLs (e.g., amzn.to + long link both became same bit.ly)
+            rendered = link_router.deduplicate_urls_in_text(rendered)
 
         # === COMMISSION GUARD: perfect verification that every shortened/posted link is OUR affiliate ===
         # User: "SHORTEN LINK CHETHE PEREFCTGA CORRECT GA MANA AFFILAT ELINK RAVALI OOKAYNAA"
@@ -840,7 +1011,7 @@ async def _render_and_deliver_destination(
             log = logging.getLogger(__name__)
             expected_pubid = (db.get_global_setting("earnkaro_publisher_id") or config.EARNKARO_PUBLISHER_ID or "").strip()
             audit = commission_guard.audit_rendered_text(
-                rendered, effective_amz_tag, effective_hypd_store, expected_pubid,
+                _audit_view_of(rendered), effective_amz_tag, effective_hypd_store, expected_pubid,
                 bitly_map=shortened_map, allowed_kinds=allowed_kinds,
                 # Provenance: a wrapper that also sits in the untouched
                 # source post belongs to the source, not to us.
@@ -849,7 +1020,7 @@ async def _render_and_deliver_destination(
             strict_failures = []
             if strict_commission:
                 strict_failures = commission_guard.strict_link_failures(
-                    rendered, effective_amz_tag, effective_hypd_store, expected_pubid,
+                    _audit_view_of(rendered), effective_amz_tag, effective_hypd_store, expected_pubid,
                     bitly_map=shortened_map, source_text=deal_text,
                     generated_earnkaro_links={
                         converted for original, converted in channel_ek_map.items()
@@ -868,6 +1039,7 @@ async def _render_and_deliver_destination(
                     hold_id = db.defer_deal(
                         deal_text, source=source_channel, source_token=source_token,
                         reason="strict_commission_unverified",
+                        detail="; ".join(strict_failures)[:500],
                         delay_seconds=DEFERRED_RETRY_DELAY_SECONDS,
                         max_attempts=DEFERRED_MAX_ATTEMPTS,
                     )
@@ -1145,7 +1317,7 @@ async def _mirror_main_posts_to_whatsapp(
             strip_amz=_setting_enabled(
                 target.get("strip_amazon"), default=False, unrestricted=False
             ),
-            effective_amz_tag=accounts.creator_amazon_tag(inf, target),
+            effective_amz_tag=_supplied_tag(inf) or accounts.creator_amazon_tag(inf, target),
             ek_cache=ek_cache,
             seen_physical_in_this_run=seen_physical_in_this_run,
             seen_content_in_this_run=seen_content_in_this_run,
@@ -1292,7 +1464,10 @@ async def render_and_dispatch(deal_text: str, influencer_ids: Iterable[int] | No
             strip_amz = _setting_enabled(ch.get("strip_amazon"), default=False, unrestricted=False)
             # Account model (influencer_hub/accounts.py): Amazon posts are
             # signed with THIS creator's own Associate tag.
-            effective_amz_tag = accounts.creator_amazon_tag(inf, ch)
+            # The creator's own account decides the tag. A channel-level override
+            # is another operator-set tag, and letting it re-sign the post is how
+            # somebody else's id ends up on a creator's link.
+            effective_amz_tag = _supplied_tag(inf) or accounts.creator_amazon_tag(inf, ch)
             # A tag the Associates format cannot accept would be replaced by the
             # configured fallback while rendering. Say so once per channel rather
             # than silently signing the post with a tag nobody asked for.

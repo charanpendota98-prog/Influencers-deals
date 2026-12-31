@@ -131,7 +131,12 @@ def test_the_whole_matrix_on_one_deal(hub):
         allowed_kinds, _ek, _only = pipeline._destination_allowed_kinds(
             profile, channel, "broadcast", strip_amz=False)
         expected, dropped = link_router.partition_disallowed_blocks(DEAL, allowed_kinds)
-        report = fidelity.compare(expected, hub[handle])
+        # The Amazon disclosure sentence is required beside every Amazon link,
+        # so it is expected text rather than an invented line.
+        from influencer_hub import platform_accounts
+
+        posted_text = hub[handle].replace(platform_accounts.AMAZON_DISCLOSURE, "")
+        report = fidelity.compare(expected, posted_text)
         assert report["ok"] is True, f"{handle}: {report['summary']}"
         assert report["added"] == [], report["added"]
         # and the delivery log says which network left, for the operator

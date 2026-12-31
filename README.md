@@ -808,6 +808,103 @@ paging (`limit`/`offset`) work the same in the UI and in the JSON API.
 
 ---
 
+### 📱 A creator's own QR: their channel, their WhatsApp, their tagged link ready
+
+Every creator gets **one QR**. Its payload is a URL on our own host — `/s/<code>`
+— and nothing else: never an Amazon URL, never a channel invite, never a deep
+link into somebody's app. A printed QR cannot be reissued, so it carries only
+what does not change. The page behind it is what knows where the creator's
+channel and WhatsApp are **today**, so a poster printed once keeps working after
+the creator renames a channel or moves to a new group.
+
+```text
+share-kit --creator 7        # prints the page URL, what it opens, and each deal's state
+share-kit --creator 7 --svg  # also prints the QR itself
+```
+
+The page (`/s/<code>`) is public and read-only. It offers:
+
+* their **Telegram channel** and **WhatsApp group / channel** as buttons — only
+  destinations that are live *and* have a URL a phone can open; one that is
+  still Pending is named ("Not live yet: WhatsApp channel") instead of offered;
+* **Message on WhatsApp** from the number their hub is linked to;
+* their newest deals, each with **Send on WhatsApp** and **Share on Telegram**.
+
+Those two buttons are the platforms' own share intents: the app opens with the
+message filled in and the creator picks the chat or channel and taps send. The
+link in it was built at scan time with **their own** Amazon tag, so a tag changed
+today is on the link a QR printed last month opens, and a creator with no tag of
+their own gets a reason on the page instead of a link carrying ours.
+
+**Nothing here posts.** Automatic posting from a scan is impossible on WhatsApp
+and Telegram without bot admin rights on that channel, so the QR is the share
+artifact and the creator does the sending. A **WhatsApp Channel** post is made
+inside the app for the same reason — Meta does not let a link prefill a channel.
+
+Two rules the page keeps, both from the platform terms:
+
+* **No merchant link is clickable, and none is printed in the clear.** The
+  tagged URL travels percent-encoded inside the `wa.me` / `t.me` share intent, so
+  no link on our page is a path to Amazon carrying somebody's tag (the same rule
+  the creator portal keeps for the tag itself).
+* **The share code is not the sign-in code.** A QR is shown to an audience; the
+  sign-in code opens the creator's earnings. `/s/<code>` carries no money, no
+  orders and no account details, and `share_kit.revoke(code)` kills a printed
+  code without touching their links or their page.
+
+The QR needs an absolute address, so set `PUBLIC_BASE_URL` to the dashboard's
+public origin (it inherits `AFFILIATE_SHORT_LINK_BASE_URL` when blank). Without
+one the page still renders and the portal says why there is no QR, rather than
+printing one that leads nowhere.
+
+### 🤖 Auto-post: a curated deal into the creator's own Telegram channel
+
+The creator adds our bot to their channel as an admin, the hub asks Telegram
+whether it may really post there, and from then on a deal the operator picks
+out of our own sources goes into that channel with **that creator's** own tag.
+WhatsApp has no API, so there the creator still sends it themselves with the
+one-tap share from their QR page — same feed, two delivery paths.
+
+```text
+autopost-check  --creator 7          # ask Telegram if the bot may post there
+autopost-toggle --creator 7 --on     # turn the lane on for this creator
+feed-add --text "NIRLON Shirt at ₹399 https://www.amazon.in/dp/B0D9P2M1PB" --source "Loot Deals TG"
+feed-list                            # the queue, oldest first
+autopost-run --limit 1               # post the next deal into each linked channel
+```
+
+```
+/autopost     the operator screen: each creator's state, the queue, the switch
+```
+
+**What "linked" means.** `getMe` then `getChatMember` for our bot in that
+channel. `administrator`/`creator` with permission to post messages is
+`linked`; an admin without it, or a plain member, is `not_admin`; a channel
+Telegram does not know is `not_linked`; a missing `BOT_TOKEN` is `no_bot`.
+Only `linked` posts. The answer is stored on the channel (`bot_state`,
+`bot_note`, `bot_checked_at`) and re-asked whenever the operator presses
+**Check now**, and again by the lane itself when Telegram refuses a send for
+rights reasons.
+
+**The queue is the operator's.** `feed_items` holds one row per deal, keyed by
+a hash of the offer text, so the same deal cannot be queued twice. Each item
+keeps the offer as it will be posted, with the link **untagged**: the tag is
+applied at post time, so a tag changed this morning is on the post tonight, and
+the untagged URL is replaced rather than added to — nothing is left in the
+message that pays nobody.
+
+**Posting.** `autopost.run()` walks the queue in order and gives each ready
+channel at most one deal per pass; the scheduler calls it every
+`AUTOPOST_INTERVAL_SECONDS` (default 300). Each pass respects the channel's own
+posting window, and every attempt is written to `posts` — which is also what
+stops the same deal going into the same channel twice.
+
+**Nothing is dropped silently.** A creator with no channel, no bot rights, the
+switch off, or no Amazon tag of their own shows that as a named state on their
+own page ("Add the hub's bot as an admin…", "The hub cannot post into your
+channel yet", …). A creator without their own tag is skipped by name, never
+posted with ours.
+
 ## Architecture
 
 ```
